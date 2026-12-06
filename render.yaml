@@ -1,18 +1,14 @@
 # One-click deploy on Render (Dashboard → New → Blueprint → pick this repo).
+# Free plan: no card needed. It sleeps after 15 minutes with no visitors and then
+# forgets sessions, so open the site ~10 minutes before the event and keep a tab open.
 services:
   - type: web
     name: soft-skills-jam
     runtime: node
-    plan: starter            # paid plan so the disk below keeps data; "free" works but forgets sessions when it sleeps
+    plan: free
     buildCommand: echo "no dependencies to install"
     startCommand: npm start
     healthCheckPath: /
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: DB_FILE
-        value: /var/data/softskills.db
-    disk:
-      name: data
-      mountPath: /var/data
-      sizeGB: 1
