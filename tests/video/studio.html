@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Studio</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap');
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #1b1530; font-family: 'Nunito', system-ui, sans-serif; }
+  .bg { position: absolute; inset: 0; background: radial-gradient(1100px 700px at 10% 0%, #3a2a6b 0%, transparent 60%), radial-gradient(900px 600px at 100% 100%, #5b2a4a 0%, transparent 55%), #1b1530; }
+  .win { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform 0.9s cubic-bezier(.2,.8,.2,1), opacity 0.6s ease; border-radius: 18px; overflow: visible; }
+  .win iframe { border: 0; display: block; border-radius: 14px; background: #fff; box-shadow: 0 30px 80px rgba(0,0,0,0.45); }
+  .win.phone iframe { border-radius: 44px; box-shadow: 0 0 0 14px #0e0b18, 0 30px 80px rgba(0,0,0,0.5); }
+  .win.present iframe { background: #1d1631; box-shadow: 0 0 0 3px rgba(255,255,255,0.12), 0 30px 80px rgba(0,0,0,0.5); }
+  .tag { position: absolute; left: 0; bottom: 100%; margin-bottom: calc(12px / var(--s)); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; font-size: calc(19px / var(--s)); padding: calc(6px / var(--s)) calc(14px / var(--s)); border-radius: 999px; background: rgba(255,255,255,0.14); white-space: nowrap; }
+  .win.hostw .tag { background: #ff6f59; }
+  .win.cohostw .tag { background: #3b82f6; }
+  .win.phone .tag { background: #12a58a; }
+  .win.present .tag { background: #7357ff; }
+  #caption { position: absolute; left: 0; right: 0; bottom: 0; height: 150px; display: flex; align-items: center; gap: 28px; padding: 0 60px; background: linear-gradient(180deg, rgba(14,10,28,0) 0%, rgba(14,10,28,0.92) 30%); color: #fff; z-index: 50; }
+  #chap { font-weight: 800; font-size: 18px; letter-spacing: 0.14em; text-transform: uppercase; color: #ffc94d; white-space: nowrap; }
+  #text { font-family: 'Fredoka', sans-serif; font-weight: 500; font-size: 37px; line-height: 1.22; transition: opacity 0.3s; }
+  #text b { color: #ffc94d; font-weight: 600; }
+  #card { position: absolute; inset: 0; z-index: 80; display: grid; place-items: center; text-align: center; color: #fff; background: rgba(20,14,38,0.96); opacity: 0; pointer-events: none; transition: opacity 0.6s ease; }
+  #card.on { opacity: 1; }
+  #card .k { font-weight: 800; letter-spacing: 0.2em; text-transform: uppercase; color: #ffc94d; font-size: 24px; }
+  #card h1 { font-family: 'Fredoka', sans-serif; font-size: 96px; margin: 18px 0 10px; line-height: 1.05; }
+  #card p { font-size: 34px; opacity: 0.85; max-width: 1300px; margin: 0 auto; line-height: 1.35; }
+  #card .pts { display: flex; gap: 28px; justify-content: center; margin-top: 46px; }
+  #card .pt { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); border-radius: 24px; padding: 26px 30px; width: 380px; text-align: left; }
+  #card .pt .e { font-size: 50px; }
+  #card .pt b { display: block; font-family: 'Fredoka', sans-serif; font-size: 32px; margin: 8px 0 6px; }
+  #card .pt span { font-size: 23px; opacity: 0.8; line-height: 1.35; display: block; }
+  #cursor { position: absolute; z-index: 70; width: 34px; height: 34px; left: 0; top: 0; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(255, 201, 77, 0.55); border: 4px solid #ffc94d; box-shadow: 0 0 0 6px rgba(255,201,77,0.18); transition: transform 0.55s cubic-bezier(.3,.7,.2,1), opacity 0.3s; opacity: 0; pointer-events: none; }
+  #cursor.click::after { content: ''; position: absolute; inset: -16px; border-radius: 50%; border: 4px solid #ffc94d; animation: ring 0.6s ease-out forwards; }
+  @keyframes ring { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+  #ff { position: absolute; top: 28px; right: 40px; z-index: 60; background: #ffc94d; color: #2b2240; font-weight: 800; font-size: 24px; padding: 10px 22px; border-radius: 999px; opacity: 0; transition: opacity 0.3s; }
+  #ff.on { opacity: 1; }
+</style>
+</head>
+<body>
+  <div class="bg"></div>
+  <div class="win hostw" id="w-host" style="--s:1"><span class="tag">Host dashboard · you</span><iframe name="host" id="f-host" width="1440" height="900"></iframe></div>
+  <div class="win cohostw" id="w-cohost" style="--s:1"><span class="tag">Co-host dashboard · your helper</span><iframe name="cohost" id="f-cohost" width="1440" height="900"></iframe></div>
+  <div class="win present" id="w-present" style="--s:1"><span class="tag">Presentation Screen · shared in Meet</span><iframe name="present" id="f-present" width="1280" height="720"></iframe></div>
+  <div class="win phone" id="w-phone" style="--s:1"><span class="tag" id="phoneTag">Student’s phone</span><iframe name="phone" id="f-phone" width="390" height="844"></iframe></div>
+  <div id="cursor"></div>
+  <div id="ff">⏩ Fast-forward</div>
+  <div id="caption"><div id="chap"></div><div id="text"></div></div>
+  <div id="card"><div><div class="k" id="cardK"></div><h1 id="cardH"></h1><p id="cardP"></p><div class="pts" id="cardPts"></div></div></div>
+<script>
+  // Layouts: [x, y, scale] per window; missing = hidden.
+  const L = {
+    trio: { host: [40, 120, 0.58], phone: [905, 64, 0.94], present: [1320, 260, 0.47] },
+    host: { host: [254, 52, 0.94] },
+    cohost: { cohost: [254, 52, 0.94] },
+    'host-phone': { host: [40, 52, 0.9], phone: [1430, 52, 0.98] },
+    present: { present: [200, 60, 1.19] },
+    'present-phone': { present: [40, 110, 1.05], phone: [1450, 52, 0.98] },
+    'host-present': { host: [36, 120, 0.68], present: [1060, 200, 0.64] },
+    'cohost-present': { cohost: [36, 120, 0.68], present: [1060, 200, 0.64] },
+    phone: { phone: [740, 40, 1.0] },
+  };
+  window.studio = {
+    layout(name) {
+      const l = L[name];
+      for (const k of ['host', 'cohost', 'present', 'phone']) {
+        const w = document.getElementById(`w-${k}`);
+        const v = l[k];
+        if (v) {
+          w.style.transform = `translate(${v[0]}px, ${v[1]}px) scale(${v[2]})`;
+          w.style.setProperty('--s', v[2]);
+          w.style.opacity = 1;
+          w.style.zIndex = 10;
+        } else {
+          w.style.opacity = 0;
+          w.style.zIndex = 1;
+          w.style.transform = `translate(${960}px, ${1200}px) scale(0.3)`;
+        }
+      }
+    },
+    say(chapter, html) {
+      const t = document.getElementById('text');
+      document.getElementById('chap').textContent = chapter || '';
+      t.innerHTML = html;
+    },
+    card(k, h, p, pts) {
+      document.getElementById('cardK').textContent = k || '';
+      document.getElementById('cardH').textContent = h || '';
+      document.getElementById('cardP').innerHTML = p || '';
+      document.getElementById('cardPts').innerHTML = (pts || []).map((x) => `<div class="pt"><div class="e">${x[0]}</div><b>${x[1]}</b><span>${x[2]}</span></div>`).join('');
+      document.getElementById('card').classList.add('on');
+    },
+    hideCard() { document.getElementById('card').classList.remove('on'); },
+    cursor(x, y, click) {
+      const c = document.getElementById('cursor');
+      c.style.opacity = 1;
+      c.style.transform = `translate(${x}px, ${y}px)`;
+      if (click) { c.classList.remove('click'); void c.offsetWidth; c.classList.add('click'); }
+    },
+    hideCursor() { document.getElementById('cursor').style.opacity = 0; },
+    ff(on) { document.getElementById('ff').classList.toggle('on', !!on); },
+    phoneTag(t) { document.getElementById('phoneTag').textContent = t; },
+  };
+  studio.layout('trio');
+</script>
+</body>
+</html>

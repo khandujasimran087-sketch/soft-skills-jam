@@ -1,0 +1,13 @@
+{
+  "name": "soft-skills-live",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Live soft-skills session companion: activities, volunteering, nominations, speaking queues, timers and a presentation screen.",
+  "main": "server.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "test": "node --no-warnings tests/api.test.js && node --no-warnings tests/loopholes.test.js && node --no-warnings tests/e2e.test.js",
+    "video": "node --no-warnings tests/video/make-video.js"
+  }
+}

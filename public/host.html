@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Host dashboard — Soft Skills Live</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/dashboard.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎛️</text></svg>">
+</head>
+<body class="dash-body">
+  <div id="noaccess" class="landing hidden">
+    <div class="card" style="max-width:520px;margin:3rem auto;text-align:center">
+      <div class="welcome-emoji">🔒</div>
+      <h1 id="noaccessTitle">This dashboard needs its private link</h1>
+      <p class="muted" id="noaccessText">Open the host or co-host link you were given. If you’re a student, use the participant link from the Meet chat instead.</p>
+      <a class="btn btn-primary" href="/">Go to start page</a>
+    </div>
+  </div>
+
+  <div id="app" class="hidden">
+    <!-- 0. Which view this is (host or co-host) -->
+    <div class="viewbar" id="viewbar"></div>
+    <!-- 1. Header: who/where, live status, the two things you share -->
+    <header class="hbar">
+      <div class="hbar-id">
+        <div class="brand"><b>SS</b></div>
+        <div>
+          <div class="hbar-title" id="tTitle">…</div>
+          <div class="hbar-meta" id="tMeta"></div>
+        </div>
+      </div>
+      <div class="hbar-actions" id="tButtons"></div>
+    </header>
+
+    <!-- 2. Where we are in the session -->
+    <nav class="flow" id="flow" aria-label="Session progress"></nav>
+
+    <!-- 3. What to do now -->
+    <section class="coach" id="coach" aria-live="polite"></section>
+
+    <!-- 4. Tabs -->
+    <nav class="tabsbar" id="tabsbar" role="tablist"></nav>
+
+    <main class="panel" id="panel">
+      <div id="tab-run" class="tabpane"></div>
+      <div id="tab-people" class="tabpane hidden">
+        <div class="card">
+          <div class="card-title"><h2>People</h2><span class="pill" id="pcount"></span></div>
+          <div class="tabs" id="ptabs">
+            <button class="tab on" data-filter="all">Everyone</button>
+            <button class="tab" data-filter="eligible">Can speak now</button>
+            <button class="tab" data-filter="waiting">Haven’t spoken</button>
+            <button class="tab" data-filter="spoke">Spoke</button>
+            <button class="tab" data-filter="away">Away / listening</button>
+          </div>
+          <input id="psearch" type="text" class="search" placeholder="Search names…" autocomplete="off" aria-label="Search participants">
+          <div id="ptable"></div>
+        </div>
+      </div>
+      <div id="tab-groups" class="tabpane hidden"></div>
+      <div id="tab-scores" class="tabpane hidden"></div>
+      <div id="tab-setup" class="tabpane hidden"></div>
+      <div id="tab-log" class="tabpane hidden"></div>
+    </main>
+  </div>
+
+  <dialog id="dlg"><form method="dialog" id="dlgForm"><div class="dlg-body" id="dlgBody"></div><div class="dlg-foot" id="dlgFoot"></div></form></dialog>
+
+  <script src="/static/common.js"></script>
+  <script src="/static/host.js"></script>
+</body>
+</html>

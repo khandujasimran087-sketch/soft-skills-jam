@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soft Skills Live — run playful speaking sessions</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎤</text></svg>">
+</head>
+<body>
+  <main class="landing">
+    <div class="brand" style="margin-bottom:2rem"><b>SS</b> Soft Skills Live</div>
+    <section class="hero">
+      <div>
+        <h1>Get every voice <span>in the room.</span></h1>
+        <p class="lead">Icebreakers, Story Chain, a 60-Second Challenge and a Final Round, with fair turns, nominations, timers and a presentation screen for Google Meet.</p>
+        <form id="create" class="card" style="margin-top:1.4rem">
+          <div class="field">
+            <label for="title">Session name</label>
+            <input type="text" id="title" maxlength="80" placeholder="e.g. Communication Skills — Batch 7" autocomplete="off">
+          </div>
+          <button class="btn btn-primary btn-lg btn-block" type="submit">Create session ✨</button>
+          <p id="err" class="banner banner-bad hidden" style="margin:0.8rem 0 0"></p>
+          <p class="muted" style="margin:0.8rem 0 0;font-size:0.85rem">You’ll get a private host link. Bookmark it to get back to your dashboard on this or another device.</p>
+        </form>
+        <div id="recent" class="hidden" style="margin-top:1rem"></div>
+      </div>
+      <div class="blob" aria-hidden="true">🎤🧊<br>📖⏱️</div>
+    </section>
+    <ol class="steps">
+      <li><b>Create a session</b><br><small>You get a participant link and your host dashboard.</small></li>
+      <li><b>Start Google Meet</b><br><small>As usual, separately. This site doesn’t create or control Meet.</small></li>
+      <li><b>Paste the participant link</b><br><small>into the Meet chat. Students open it on their phone or in another tab.</small></li>
+      <li><b>Share the Presentation Screen</b><br><small>Open it from your dashboard and share that tab in Meet.</small></li>
+    </ol>
+  </main>
+  <script src="/static/common.js"></script>
+  <script src="/static/index.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff8f1">
+  <title>Join session — Soft Skills Live</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🙋</text></svg>">
+</head>
+<body>
+  <div class="p-wrap">
+    <div id="joinView" class="hidden">
+      <div class="viewbar v-participant"><span class="vb-ico">📱</span><span class="vb-name">Participant view</span><span class="vb-desc">For students</span></div>
+      <div class="welcome-emoji" style="margin-top:0.5rem">👋</div>
+      <h1 class="center" id="jTitle">Join the session</h1>
+      <p class="center muted" id="jSub">Enter the name you want others to see.</p>
+      <form id="joinForm" class="card" style="margin-top:1rem" novalidate>
+        <div class="field">
+          <label for="name">Your name</label>
+          <input type="text" id="name" maxlength="40" autocomplete="given-name" placeholder="e.g. Priya S." required>
+        </div>
+        <p id="jErr" class="banner banner-bad hidden" role="alert"></p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Join ✨</button>
+      </form>
+      <p class="center muted" style="font-size:0.85rem;margin-top:1rem">Keep Google Meet open for audio and video. This page is for activities.</p>
+    </div>
+    <div id="closedView" class="hidden card center" style="margin-top:2rem">
+      <div class="welcome-emoji">🌙</div>
+      <h1 id="cTitle">This session has ended</h1>
+      <p class="muted" id="cText">Thanks for coming! New participation is closed.</p>
+    </div>
+    <div id="liveView" class="hidden"></div>
+  </div>
+  <script src="/static/common.js"></script>
+  <script src="/static/join.js"></script>
+</body>
+</html>
