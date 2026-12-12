@@ -65,6 +65,25 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     } catch { /* no confirmation needed */ }
   };
 
+  // End the running activity, run its winners step, and continue to the next one.
+  const endAndContinue = async (title, next, winner) => {
+    await host.click(`.flow button:has-text("End ${title}")`);
+    await confirmIfAsked();
+    await present.waitForSelector('.pr-inter .im-msg');
+    if (winner) {
+      await host.click('.coach button:has-text("🏆 Pick winners")');
+      await host.click(`dialog[open] label.win-opt:has-text("${winner}")`);
+      await click(host, 'Submit Winners');
+      await cohost.waitForSelector('.coach:has-text("Winner list received")');
+      await cohost.click('.coach button:has-text("Present Winners")');
+      await present.waitForSelector(`.pr-bigwin:has-text("${winner}")`);
+    }
+    if (next) {
+      await host.click(`.flow button:has-text("Continue: ${next}")`);
+      await confirmIfAsked();
+    }
+  };
+
   try {
     await step('Host creates a session from the start page', async () => {
       await host.goto(BASE);
@@ -121,9 +140,11 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     });
 
     await step('Host starts Icebreakers → Presentation updates without reload', async () => {
-      await click(host, 'Start Icebreakers →');
+      await click(host, 'Start Activity 1: Icebreakers');
       await present.waitForSelector('.pr-top h1:has-text("Icebreakers")');
-      await present.waitForSelector('.pr-prompt:has-text("If your personality were a food")');
+      // Questions stay hidden until a speaker's turn starts.
+      await present.waitForSelector('.pr-prompt:has-text("own question")');
+      assert.equal(await present.locator('text=If your personality were a food').count(), 0);
       await students.Aarav.waitForSelector('button:has-text("I’ll go!")');
     });
 
@@ -135,7 +156,17 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await host.waitForSelector('button:has-text("▶ Call Aarav")');
       await host.click('button:has-text("▶ Call Aarav")');
       await present.waitForSelector('.pr-speaker .who:has-text("Aarav")');
+      await present.waitForSelector('.pr-prompt:has-text("If your personality were a food")');
+      await present.waitForSelector('.pr-dual .js-tprep:has-text("0:45")');
+      await present.waitForSelector('.pr-dual .js-tspeak:has-text("0:50")');
       await students.Aarav.waitForSelector('text=You’re up!');
+      // Prep (45s) -> speaking (50s), each started by staff.
+      await host.click('.coach button:has-text("Start 45s prep for Aarav")');
+      await present.waitForSelector('.pr-dual .js-tprep.live');
+      await students.Aarav.waitForSelector('text=Prep time');
+      await shot(host, '04a-host-prep');
+      await host.click('.coach button:has-text("Start 50s speaking now")');
+      await present.waitForSelector('.pr-dual .js-tspeak.live');
       const s = await hostState();
       assert.deepEqual(s.participants.find((p) => p.name === 'Aarav').spoke, {});
       await shot(host, '04-host-speaking');
@@ -166,7 +197,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     await step('Undo an accidental Done from the dashboard (audited)', async () => {
       await host.click('#tab-run li:has-text("Aarav") >> button:has-text("Undo")');
       await click(host, 'Yes');
-      await present.waitForSelector('.pr-speaker .label:has-text("Now speaking") >> xpath=.. >> .who:has-text("Aarav")');
+      await present.waitForSelector('.pr-speaker .who:has-text("Aarav")');
       let s = await hostState();
       assert.deepEqual(s.participants.find((p) => p.name === 'Aarav').spoke, {});
       assert.ok(s.audit.some((x) => x.action === 'undo_turn'));
@@ -176,7 +207,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       assert.equal(s.participants.find((p) => p.name === 'Aarav').spoke.icebreaker, true);
     });
 
-    await step('More icebreakers, then End Icebreakers → celebration + groups from actual speakers', async () => {
+    await step('More icebreakers, then End Icebreakers → winners break, host picks, co-host presents, groups', async () => {
       const s = await hostState();
       const id = (n) => s.participants.find((p) => p.name === n).id;
       for (const n of ['Bea', 'Chen']) {
@@ -188,9 +219,8 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await api('assign_speaker', { participantId: id('Dana') });
       await api('next_speaker');
       await api('mark_skip');
-      await host.click('button:has-text("End Icebreakers")');
-      await present.waitForSelector('.flash:has-text("You showed up. Now you get to decide who goes next.")');
-      await shot(present, '08-present-celebration');
+      await endAndContinue('Icebreakers', null, 'Bea');
+      await shot(present, '08-present-winners');
       await click(host, 'Review groups →');
       await host.waitForSelector('text=Nominator groups');
       const g = (await hostState()).groups;
@@ -207,7 +237,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     let groupA;
     let groupB;
     await step('Story Chain: only Group A sees nominations; nomination by UI', async () => {
-      await click(host, 'Next: Story Chain →');
+      await click(host, 'Continue to next activity');
       await present.waitForSelector('.pr-top h1:has-text("Story Chain")', { timeout: 12000 });
       const g = (await hostState()).groups;
       groupA = g.A.map((m) => m.name);
@@ -272,8 +302,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     });
 
     await step('60-Second Challenge: Story Chain speaker is ineligible; Group B nominates; topic + judging', async () => {
-      await click(host, 'Next: 60-Second Challenge →');
-      await confirmIfAsked();
+      await endAndContinue('Story Chain', '60-Second Challenge', 'Dana');
       await present.waitForSelector('.pr-top h1:has-text("60-Second Challenge")');
       const b = students[groupB[0]];
       await b.waitForSelector('text=Nominate a speaker');
@@ -286,9 +315,9 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await host.click('button:has-text("🎲 Random topic")');
       await present.waitForSelector('.pr-prompt .cat:has-text("Your topic ·")');
       await host.click('#tab-run button:has-text("▶ Start 60s")');
-      await present.waitForSelector('.pr-timer');
+      await present.waitForSelector('.pr-dual .js-tspeak.live');
       await host.click('#tab-run button:has-text("■ End")');
-      await present.waitForSelector('.js-tlabel:has-text("Time!")');
+      await present.waitForSelector('.js-tspeak .tc-s:has-text("Time!")');
       await host.waitForSelector('.coach:has-text("Time’s up! Did Eli speak?")');
       // Not auto-marked done
       assert.equal(((await hostState()).current || {}).name, 'Eli');
@@ -306,8 +335,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     });
 
     await step('Final Round lists everyone who has not actually spoken', async () => {
-      await click(host, 'Next: Final Round →');
-      await confirmIfAsked();
+      await endAndContinue('60-Second Challenge', 'Final Round', null);
       await present.waitForSelector('.pr-top h1:has-text("Final Round")');
       const s = await hostState();
       assert.deepEqual(s.eligible.map((x) => x.name).sort(), ['Fatima']);

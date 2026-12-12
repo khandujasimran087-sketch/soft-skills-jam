@@ -115,27 +115,35 @@
     const spokeHere = me.spoke.includes(act);
     if (me.availability !== 'present') {
       h += `<div class="card p-status"><div class="big">You’re marked ${esc(me.availability)}</div><p class="muted">If you’re here, let the host or co-host know in the Meet chat.</p></div>`;
-    } else if (t && t.status === 'current' && act === 'challenge') {
-      // 60-Second Challenge: topic -> prep time -> "are you ready?" -> speaking.
+    } else if (S.winnersStep) {
+      const w = S.winnersStep;
+      h += w.presented
+        ? `<div class="card p-status recorded"><div style="font-size:2.4rem">🏆</div><div class="big">${esc(w.title)} winners</div><div style="font-family:var(--display);font-size:1.4rem;margin-top:0.3rem">${w.names.map(esc).join(' · ')}</div><div class="muted">Congratulations! 👏</div></div>`
+        : `<div class="card p-status soon"><div style="font-size:2.4rem">⏳</div><div class="big">${esc(w.title)} is done!</div><div>The winners are coming up on the main screen. Who do you think stood out?</div></div>`;
+    } else if (t && t.status === 'current' && (a.prepSeconds > 0 || act === 'challenge')) {
+      // Topic/question -> prep time -> "are you ready?" -> speaking.
       const tm = S.timer;
-      const topic = S.current && S.current.topic ? S.current.topic.text : null;
+      const topic = S.current ? (act === 'challenge' ? (S.current.topic ? S.current.topic.text : null) : S.current.prompt) : null;
       const topicBox = topic ? `<div class="stage-prompt" style="margin:0.7rem 0;color:var(--ink)">${esc(topic)}</div>` : '';
       const over = (tm.state === 'running' && SS.timerRemaining(tm) <= 0) || tm.state === 'ended';
       if (!topic) {
-        h += '<div class="card p-status you-up"><div style="font-size:2.5rem">🎤</div><div class="big">You’re up!</div><div>Your topic is coming…</div></div>';
+        h += `<div class="card p-status you-up"><div style="font-size:2.5rem">🎤</div><div class="big">You’re up!</div><div>Your ${act === 'challenge' ? 'topic' : 'question'} is coming…</div></div>`;
       } else if (tm.phase === 'prep') {
         h += `<div class="card p-status you-up prep"><div class="big">${over ? '🙋 Prep time’s up!' : '📝 Prep time'}</div><div class="js-prep" style="font-family:ui-monospace,monospace;font-size:2.6rem;font-weight:800"></div>${topicBox}
-          <div>Plan three things: <b>your point</b>, <b>an example</b>, <b>a wrap-up</b>.</div>
+          <div>${act === 'challenge' ? 'Plan three things: <b>your point</b>, <b>an example</b>, <b>a wrap-up</b>.' : 'Think about your answer. One reason or a small story makes it great.'}</div>
           ${tm.speakerReady ? '<div class="pill pill-ok" style="margin-top:0.8rem">✓ The host knows you’re ready</div>' : '<button class="btn btn-lg btn-block" style="margin-top:0.8rem;background:#fff;color:var(--ink)" data-a="speaker_ready">✋ I’m ready</button>'}</div>`;
       } else if (tm.state === 'idle') {
-        h += `<div class="card p-status you-up"><div style="font-size:2.2rem">🎤</div><div class="big">You’re up! Here’s your topic</div>${topicBox}<div>Your prep time starts in a moment.</div></div>`;
+        h += `<div class="card p-status you-up"><div style="font-size:2.2rem">🎤</div><div class="big">You’re up! Here’s your ${act === 'challenge' ? 'topic' : 'question'}</div>${topicBox}<div>Your ${a.prepSeconds || ''}${a.prepSeconds ? 's ' : ''}prep time starts in a moment.</div></div>`;
       } else {
         h += `<div class="card p-status you-up"><div style="font-size:2.5rem">🎤</div><div class="big">${over ? 'Time!' : 'Go! You’re speaking'}</div>${topicBox}<div>Unmute in Meet. <span class="js-prep"></span></div></div>`;
       }
     } else if (t && t.status === 'current') {
-      h += `<div class="card p-status you-up"><div style="font-size:2.5rem">🎤</div><div class="big">You’re up!</div><div>Unmute in Meet and go for it.</div></div>`;
+      const st = act === 'story' ? S.story : null;
+      h += `<div class="card p-status you-up"><div style="font-size:2.5rem">🎤</div><div class="big">You’re up!</div>${st ? `<div class="js-prep" style="font-family:ui-monospace,monospace;font-size:2.4rem;font-weight:800"></div><div class="story-plan"><div class="sp-k">Storyteller ${st.position} of ${st.target}</div><div class="sp-h">${esc(st.label)}</div><div>${esc(st.text)}</div><div class="sp-n">⏱️ ${esc(st.note)}</div></div>` : '<div>Unmute in Meet and go for it.</div>'}</div>`;
     } else if (t && t.status === 'queued') {
-      h += `<div class="card p-status soon"><div class="big">${t.position <= 2 ? 'Your turn is coming up!' : 'You’re in the queue'}</div><div>Position <b>#${t.position}</b>. Get ready to unmute in Meet.</div></div>`;
+      const ms = me.storyStage;
+      h += `<div class="card p-status soon"><div class="big">${t.position === 1 ? 'You’re up next!' : t.position <= 2 ? 'Your turn is coming up!' : 'You’re in the queue'}</div><div>Position <b>#${t.position}</b>. Get ready to unmute in Meet.</div>
+        ${ms ? `<div class="story-plan"><div class="sp-k">You’ll be storyteller ${ms.position} of ${ms.target}</div><div class="sp-h">${esc(ms.label)}</div><div>${esc(ms.text)}</div><div class="sp-n">⏱️ ${esc(ms.note)} Listen to the storyteller before you so you can pick up where they stop.</div></div>` : ''}</div>`;
     } else if (spokeHere) {
       h += '<div class="card p-status recorded"><div style="font-size:2.2rem">✅</div><div class="big">Your answer has been recorded!</div><div class="muted">Thanks for speaking up.</div></div>';
     } else if (t && t.status === 'skipped') {
@@ -145,15 +153,16 @@
     }
 
     // Prompt + current speaker
-    if (act !== 'lobby' && act !== 'wrapup') {
+    const iAmUp = t && t.status === 'current';
+    if (act !== 'lobby' && act !== 'wrapup' && !iAmUp) {
       const prompt = S.current && S.current.topic ? S.current.topic.text : a.prompt;
-      const label = act === 'challenge' ? 'Topic' : 'Prompt';
-      h += `<div class="card">${prompt ? `<small class="muted"><b>${label}</b>${a.topicCategory && act === 'challenge' ? ` · ${esc(a.topicCategory)}` : ''}</small><div class="stage-prompt" style="margin-top:0.3rem">${esc(prompt)}</div>` : act === 'challenge' ? '<p class="muted" style="margin:0">The topic will appear here when the next speaker starts.</p>' : ''}
-        ${S.current ? `<p style="margin:0.5rem 0 0">${act === 'challenge' && S.timer.phase === 'prep' ? '📝 Preparing' : '🎙️ Now speaking'}: <b>${esc(S.current.name)}</b> <span class="js-ptimer muted"></span></p>` : ''}</div>`;
+      const label = act === 'challenge' ? 'Topic' : act === 'story' ? 'Story starter' : S.current ? `${S.current.name}’s question` : 'Question';
+      h += `<div class="card">${prompt ? `<small class="muted"><b>${label}</b>${a.topicCategory && act === 'challenge' ? ` · ${esc(a.topicCategory)}` : ''}</small><div class="stage-prompt" style="margin-top:0.3rem">${esc(prompt)}</div>` : act === 'challenge' ? '<p class="muted" style="margin:0">The topic will appear here when the next speaker starts.</p>' : '<p class="muted" style="margin:0">🤫 Each speaker gets their own question when their turn starts.</p>'}
+        ${S.current ? `<p style="margin:0.5rem 0 0">${S.timer.phase === 'prep' ? '📝 Preparing' : '🎙️ Now speaking'}: <b>${esc(S.current.name)}</b> <span class="js-ptimer muted"></span></p>` : ''}${act === 'story' && S.story && S.current && !(t && t.status === 'current') ? `<p style="margin:0.3rem 0 0"><span class="pill">Storyteller ${S.story.position} · ${esc(S.story.label)}</span></p>` : ''}</div>`;
       if (a.tips && a.tips.length) h += `<div class="card tips-card"><div class="tips-h">💡 Quick tips</div><ul>${a.tips.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
     } else if (act === 'lobby') {
       h += '<div class="card center"><div style="font-size:2.5rem">⏳</div><div class="big" style="font-family:var(--display);font-size:1.3rem">You’re in! We’ll start soon.</div><p class="muted">Keep this page open. It updates by itself.</p></div>';
-    } else {
+    } else if (act === 'wrapup') {
       h += `<div class="card center"><div style="font-size:2.5rem">🎉</div><div class="big" style="font-family:var(--display);font-size:1.3rem">That’s a wrap!</div><p class="muted">${me.spoke.length ? 'You spoke today. Well done!' : 'Thanks for being part of it.'}</p></div>`;
     }
 

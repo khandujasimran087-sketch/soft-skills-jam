@@ -7,7 +7,7 @@
   "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node --no-warnings server.js",
-    "test": "node --no-warnings tests/api.test.js && node --no-warnings tests/loopholes.test.js && node --no-warnings tests/e2e.test.js",
+    "test": "node --no-warnings tests/api.test.js && node --no-warnings tests/loopholes.test.js && node --no-warnings tests/hosting.test.js && node --no-warnings tests/e2e.test.js",
     "video": "node --no-warnings tests/video/make-video.js"
   }
 }

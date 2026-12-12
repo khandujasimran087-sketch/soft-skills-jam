@@ -135,6 +135,17 @@ function openDb(file) {
       UNIQUE (session_id, participant_id)
     );
 
+    -- Winners per activity: the host submits, the co-host presents.
+    CREATE TABLE IF NOT EXISTS activity_winners (
+      session_id INTEGER NOT NULL REFERENCES sessions(id),
+      activity TEXT NOT NULL,
+      entries TEXT NOT NULL,          -- JSON [{ participantId|null, name }]
+      submitted_at INTEGER NOT NULL,
+      submitted_by TEXT NOT NULL,
+      presented_at INTEGER,           -- NULL until the co-host presents them
+      PRIMARY KEY (session_id, activity)
+    );
+
     CREATE TABLE IF NOT EXISTS audit (
       id INTEGER PRIMARY KEY,
       session_id INTEGER NOT NULL REFERENCES sessions(id),
@@ -153,6 +164,9 @@ function openDb(file) {
   const tcols = new Set(db.prepare('PRAGMA table_info(turns)').all().map((c) => c.name));
   if (!tcols.has('answer_mode')) db.exec("ALTER TABLE turns ADD COLUMN answer_mode TEXT NOT NULL DEFAULT 'spoke'"); // spoke | chat
   if (!cols.has('speaker_ready')) db.exec('ALTER TABLE sessions ADD COLUMN speaker_ready INTEGER NOT NULL DEFAULT 0'); // current speaker tapped "I'm ready"
+  // Winners flow: which ended activity is in its intermission / winners step, and since when.
+  if (!cols.has('winners_act')) db.exec('ALTER TABLE sessions ADD COLUMN winners_act TEXT');
+  if (!cols.has('winners_started_at')) db.exec('ALTER TABLE sessions ADD COLUMN winners_started_at INTEGER');
   return db;
 }
 

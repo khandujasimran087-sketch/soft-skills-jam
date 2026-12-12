@@ -77,20 +77,22 @@ async function test(name, fn) {
     assert.equal((await act(co, 'remove_participant', { participantId: P[20].participantId })).status, 403, 'co-host cannot remove');
   });
 
-  await test('Going back to an earlier prompt sticks (no automatic jump forward)', async () => {
+  await test('One question per speaker; a question the host picks is respected, then the next unused follows', async () => {
     for (let i = 1; i <= 5; i++) {
       await act(H, 'assign_speaker', { participantId: P[i].participantId });
       await act(H, 'next_speaker');
       await act(H, 'mark_done');
     }
-    assert.equal((await st(H)).activity.promptIndex, 1, 'moves on once prompt 1 reaches its quota');
+    let s = await st(H);
+    assert.equal(s.activity.promptIndex, 5, 'five speakers used questions 1-5');
+    assert.equal(new Set(s.turns.map((t) => t.prompt)).size, 5);
     await act(H, 'set_prompt_index', { index: 0 });
     await act(H, 'assign_speaker', { participantId: P[6].participantId });
     await act(H, 'next_speaker');
     await act(H, 'mark_done');
-    const s = await st(H);
-    assert.equal(s.activity.promptIndex, 0, 'host choice is respected');
-    assert.equal(s.turns.find((t) => t.participantId === P[6].participantId).prompt, s.configs.icebreaker.prompts[0]);
+    s = await st(H);
+    assert.equal(s.turns.find((t) => t.participantId === P[6].participantId).prompt, s.configs.icebreaker.prompts[0], 'host choice is respected');
+    assert.equal(s.activity.promptIndex, 5, 'then the next unused question');
   });
 
   await test('Participant action flooding is rate-limited', async () => {
@@ -118,7 +120,8 @@ async function test(name, fn) {
   });
 
   await test('A topic picked before calling the speaker is kept for that speaker', async () => {
-    await act(H, 'advance', { force: true });
+    await act(H, 'advance', { force: true }); // ends Story Chain (winners break)
+    await act(H, 'advance', { force: true }); // on to the 60-Second Challenge
     await act(H, 'random_topic');
     const picked = (await st(H)).activity.prompt;
     assert.ok(picked);

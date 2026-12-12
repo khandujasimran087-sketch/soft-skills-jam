@@ -3,10 +3,11 @@
 // the caller's role has been checked against PERMISSIONS. Handlers re-validate
 // all rules against freshly loaded state; nothing is trusted from the client.
 const crypto = require('node:crypto');
-const { ACTIVITY_ORDER, ACTIVITY_META, END_MESSAGES, defaultConfig } = require('./defaults');
+const { ACTIVITY_ORDER, ACTIVITY_META, defaultConfig } = require('./defaults');
 const L = require('./logic');
 const { ApiError } = L;
 
+const MAX_WINNERS = 3; // winners announced per activity (fewer is fine)
 const HOST = ['host'];
 const STAFF = ['host', 'cohost'];
 const PARTICIPANT = ['participant'];
@@ -69,9 +70,9 @@ const PERMISSIONS = {
   topic_delete: HOST,
   judging_update: HOST,
   score_set: HOST,
-  winner_add: HOST,
-  winner_remove: HOST,
-  show_winners: HOST,
+  winners_submit: HOST,
+  // co-host presents the host's list (host can too, as an override)
+  winners_present: STAFF,
 };
 
 // ---- helpers ----------------------------------------------------------------
@@ -257,8 +258,7 @@ function endActivityInternal(ctx, act, actor, { force }) {
   ctx.db.prepare("UPDATE volunteers SET status = 'declined' WHERE session_id = ? AND activity = ? AND status = 'pending'").run(ctx.s.id, act);
   ctx.db.prepare("UPDATE activities SET status = 'done', ended_at = ?, nominations_open = 0 WHERE session_id = ? AND key = ?").run(t, ctx.s.id, act);
   a.status = 'done';
-  const msg = END_MESSAGES[act];
-  if (msg) setFlash(ctx, msg.text, msg.sub, 'celebrate');
+  ctx.db.prepare('UPDATE sessions SET flash = NULL WHERE id = ?').run(ctx.s.id);
   audit(ctx, actor, 'end_activity', `${L.title(act)} ended with ${L.doneCount(ctx, act)} speaker(s)`);
   if (act === 'icebreaker' && !ctx.s.groups_confirmed) {
     // reload turns so group proposal sees the final statuses
@@ -538,6 +538,24 @@ H.next_speaker = (ctx, actor, p) => {
   return { message: `${person.name} is up!` };
 };
 
+// Icebreakers and Final Round: every speaker gets their own question. After a turn
+// (Done or Skip) the next unused question is lined up for the next speaker.
+function nextQuestion(ctx, turn) {
+  const act = turn.activity;
+  if (act !== 'icebreaker' && act !== 'final') return;
+  const c = ctx.acts[act].config;
+  const n = (c.prompts || []).length;
+  if (n < 2) return;
+  const used = new Set(ctx.turns.filter((t) => t.activity === act && t.prompt_index != null && ['current', 'done', 'skipped'].includes(t.status)).map((t) => t.prompt_index));
+  const from = turn.prompt_index != null ? turn.prompt_index : c.currentPrompt || 0;
+  let next = (from + 1) % n;
+  for (let k = 1; k <= n; k++) {
+    const i = (from + k) % n;
+    if (!used.has(i)) { next = i; break; }
+  }
+  saveConfig(ctx, act, { ...c, currentPrompt: next });
+}
+
 function clearTopicAfterTurn(ctx, turn) {
   if (turn.activity !== 'challenge') return;
   saveConfig(ctx, 'challenge', { ...ctx.acts.challenge.config, currentTopicId: null });
@@ -553,18 +571,7 @@ H.mark_done = (ctx, actor, p) => {
   resetTimer(ctx, ctx.acts[cur.activity].config.timerSeconds);
   const act = cur.activity;
   setFlash(ctx, 'Your answer has been recorded!', `Thank you, ${nameOf(ctx, cur.participant_id)}`, 'done');
-  // Icebreakers: move to the next prompt once this prompt's quota is met.
-  if (act === 'icebreaker') {
-    const c = ctx.acts.icebreaker.config;
-    const i = c.currentPrompt || 0;
-    const doneHere = ctx.turns.filter((t) => t.activity === act && t.status === 'done' && t.prompt_index === i).length;
-    const quota = Number((c.perPromptTargets || [])[i]) || 0;
-    // Only when this Done *reaches* the quota, so a host who goes back to an earlier prompt stays there.
-    if (quota && doneHere === quota && i < (c.prompts || []).length - 1) {
-      saveConfig(ctx, act, { ...c, currentPrompt: i + 1 });
-      setFlash(ctx, `Prompt ${i + 2} of ${c.prompts.length}`, c.prompts[i + 1], 'info');
-    }
-  }
+  nextQuestion(ctx, cur);
   audit(ctx, actor, 'mark_done', `${nameOf(ctx, cur.participant_id)} ${mode === 'chat' ? 'answered in the chat' : 'spoke'} in ${L.title(act)}`);
   return { message: `${nameOf(ctx, cur.participant_id)} marked Done${mode === 'chat' ? ' (answered in chat)' : ''}.` };
 };
@@ -573,7 +580,9 @@ H.mark_skip = (ctx, actor, p) => {
   const cur = current(ctx);
   if (!cur || (p.turnId && cur.id !== Number(p.turnId))) throw new ApiError(409, 'That turn is no longer current — the screen may be out of date.');
   ctx.db.prepare("UPDATE turns SET status = 'skipped', completed_at = ?, completed_by = ? WHERE id = ?").run(now(), actor.label, cur.id);
+  cur.status = 'skipped';
   clearTopicAfterTurn(ctx, cur);
+  nextQuestion(ctx, cur);
   resetTimer(ctx, ctx.acts[cur.activity].config.timerSeconds);
   audit(ctx, actor, 'mark_skip', `${nameOf(ctx, cur.participant_id)} skipped in ${L.title(cur.activity)}`);
   return { message: `${nameOf(ctx, cur.participant_id)} skipped — they stay eligible for later activities.` };
@@ -708,21 +717,24 @@ H.timer = (ctx, actor, p) => {
   return { message: 'Timer updated.' };
 };
 
-// 60-Second Challenge: prep time -> "are you ready?" -> speaking timer.
-function requireChallengeSpeaker(ctx) {
+// Prep time -> "are you ready?" -> speaking timer. Each step is started by staff;
+// nothing moves on by itself.
+function requireCurrentSpeaker(ctx) {
   requireLive(ctx);
-  if (ctx.s.current_activity !== 'challenge') throw new ApiError(409, 'Prep time is part of the 60-Second Challenge.');
+  const act = ctx.s.current_activity;
+  if (!ctx.acts[act] || ctx.acts[act].status !== 'active') throw new ApiError(409, 'No speaking activity is running right now.');
   const cur = current(ctx);
   if (!cur) throw new ApiError(409, 'Call a speaker first.');
   return cur;
 }
 
 H.start_prep = (ctx, actor, p) => {
-  const cur = requireChallengeSpeaker(ctx);
-  if (!cur.topic_id) throw new ApiError(409, 'Give the speaker a topic first.');
+  const cur = requireCurrentSpeaker(ctx);
+  const act = cur.activity;
+  if (act === 'challenge' && !cur.topic_id) throw new ApiError(409, 'Give the speaker a topic first.');
   if (ctx.s.timer_phase === 'speak' && ctx.s.timer_state !== 'idle') throw new ApiError(409, 'The speaking timer has already started.');
-  const cfg = Number(ctx.acts.challenge.config.prepSeconds ?? 60);
-  if (p.seconds == null && !cfg) throw new ApiError(409, 'Prep time is turned off in the 60-Second Challenge settings.');
+  const cfg = Number(ctx.acts[act].config.prepSeconds || 0);
+  if (p.seconds == null && !cfg) throw new ApiError(409, `${L.title(act)} has no prep time. Start the speaking timer instead.`);
   const secs = p.seconds != null ? int(p.seconds, { min: 5, max: 600, label: 'Prep time' }) : cfg;
   const ms = secs * 1000;
   ctx.db.prepare("UPDATE sessions SET timer_state = 'running', timer_duration_ms = ?, timer_remaining_ms = ?, timer_started_at = ?, timer_phase = 'prep', speaker_ready = 0 WHERE id = ?").run(ms, ms, now(), ctx.s.id);
@@ -731,10 +743,10 @@ H.start_prep = (ctx, actor, p) => {
 };
 
 H.start_speaking = (ctx, actor) => {
-  const cur = requireChallengeSpeaker(ctx);
-  if (!cur.topic_id) throw new ApiError(409, 'Give the speaker a topic first.');
+  const cur = requireCurrentSpeaker(ctx);
+  if (cur.activity === 'challenge' && !cur.topic_id) throw new ApiError(409, 'Give the speaker a topic first.');
   if (ctx.s.timer_phase === 'speak' && ctx.s.timer_state === 'running') throw new ApiError(409, 'The speaking timer is already running.');
-  const ms = (Number(ctx.acts.challenge.config.timerSeconds) || 60) * 1000;
+  const ms = (Number(ctx.acts[cur.activity].config.timerSeconds) || 60) * 1000;
   ctx.db.prepare("UPDATE sessions SET timer_state = 'running', timer_duration_ms = ?, timer_remaining_ms = ?, timer_started_at = ?, timer_phase = 'speak', speaker_ready = 0 WHERE id = ?").run(ms, ms, now(), ctx.s.id);
   audit(ctx, actor, 'start_speaking', nameOf(ctx, cur.participant_id));
   return { message: `${nameOf(ctx, cur.participant_id)} is speaking. Timer started.` };
@@ -743,7 +755,7 @@ H.start_speaking = (ctx, actor) => {
 H.speaker_ready = (ctx, actor) => {
   requireLive(ctx);
   const cur = current(ctx);
-  if (ctx.s.current_activity !== 'challenge' || !cur || cur.participant_id !== actor.pid) throw new ApiError(409, 'It isn’t your turn right now.');
+  if (!cur || cur.participant_id !== actor.pid) throw new ApiError(409, 'It isn’t your turn right now.');
   if (ctx.s.timer_phase !== 'prep') throw new ApiError(409, ctx.s.timer_state === 'running' ? 'Your speaking time has already started.' : 'Your prep time hasn’t started yet.');
   ctx.db.prepare('UPDATE sessions SET speaker_ready = 1 WHERE id = ?').run(ctx.s.id);
   audit(ctx, { label: nameOf(ctx, cur.participant_id) }, 'speaker_ready', `${nameOf(ctx, cur.participant_id)} is ready to speak`);
@@ -841,15 +853,34 @@ H.clear_flash = (ctx) => {
 
 // Activity flow ------------------------------------------------------------------------
 
+// Ending an activity starts its winners step: a 30-second intermission on the
+// Presentation Screen, then "Finalising the winners…" until the co-host presents them.
+function startWinnersStep(ctx, act) {
+  ctx.db.prepare('UPDATE sessions SET winners_act = ?, winners_started_at = ? WHERE id = ?').run(act, now(), ctx.s.id);
+  ctx.s.winners_act = act;
+  ctx.db.prepare("UPDATE sessions SET timer_state = 'idle', timer_started_at = NULL, timer_phase = 'speak', speaker_ready = 0 WHERE id = ?").run(ctx.s.id);
+}
+
+function clearWinnersStep(ctx) {
+  ctx.db.prepare('UPDATE sessions SET winners_act = NULL, winners_started_at = NULL WHERE id = ?').run(ctx.s.id);
+  ctx.s.winners_act = null;
+}
+
+function endWithWinners(ctx, actor, p) {
+  const act = ctx.s.current_activity;
+  const issues = transitionIssues(ctx, null);
+  if (issues.length && !p.force) throw new ApiError(409, 'Please confirm', { needsConfirm: true, issues: [...issues, 'Ending now starts the winners break on the Presentation Screen.'] });
+  endActivityInternal(ctx, act, actor, { force: true });
+  startWinnersStep(ctx, act);
+  return { message: `${L.title(act)} ended. Winners break is on screen.` };
+}
+
 H.end_activity = (ctx, actor, p) => {
   canRunFlow(ctx, actor);
   requireLive(ctx);
   const act = ctx.s.current_activity;
   if (!ctx.acts[act] || ctx.acts[act].status !== 'active') throw new ApiError(409, 'No activity is running.');
-  const issues = transitionIssues(ctx, null);
-  if (issues.length && !p.force) throw new ApiError(409, 'Please confirm', { needsConfirm: true, issues });
-  endActivityInternal(ctx, act, actor, { force: true });
-  return { message: `${L.title(act)} ended.` };
+  return endWithWinners(ctx, actor, p);
 };
 
 H.advance = (ctx, actor, p) => {
@@ -857,12 +888,15 @@ H.advance = (ctx, actor, p) => {
   requireLive(ctx);
   const seq = ['lobby', ...ACTIVITY_ORDER, 'wrapup'];
   const cur = ctx.s.current_activity;
+  // A running activity is ended first (into its winners step), never skipped past.
+  if (ctx.acts[cur] && ctx.acts[cur].status === 'active') return endWithWinners(ctx, actor, p);
   const i = seq.indexOf(cur);
   if (i >= seq.length - 1) throw new ApiError(409, 'This is the last step. Use “End session” to close it.');
   const target = seq[i + 1];
   const issues = transitionIssues(ctx, target);
+  if (ctx.s.winners_act && !L.winnersRow(ctx, ctx.s.winners_act, true)) issues.unshift(`The ${L.title(ctx.s.winners_act)} winners haven’t been presented yet.`);
   if (issues.length && !p.force) throw new ApiError(409, 'Please confirm', { needsConfirm: true, issues });
-  if (ctx.acts[cur] && ctx.acts[cur].status === 'active') endActivityInternal(ctx, cur, actor, { force: true });
+  clearWinnersStep(ctx);
   startActivity(ctx, target);
   audit(ctx, actor, 'advance', `${L.title(cur)} → ${L.title(target)}`);
   return { message: `Now: ${L.title(target)}` };
@@ -881,6 +915,7 @@ H.goto_activity = (ctx, actor, p) => {
     if (issues.length && !p.force) throw new ApiError(409, 'Please confirm', { needsConfirm: true, issues });
     endActivityInternal(ctx, cur, actor, { force: true });
   }
+  clearWinnersStep(ctx);
   startActivity(ctx, p.key);
   audit(ctx, actor, 'goto_activity', `${L.title(cur)} → ${L.title(p.key)}`);
   return { message: `Now: ${L.title(p.key)}` };
@@ -899,7 +934,7 @@ H.update_config = (ctx, actor, p) => {
   const changes = [];
   if (inc.target != null) { c.target = int(inc.target, { min: 0, max: 500, label: 'Target' }); changes.push(`target=${c.target}`); }
   if (inc.timerSeconds != null) { c.timerSeconds = int(inc.timerSeconds, { min: 5, max: 3600, label: 'Timer length' }); changes.push(`timer=${c.timerSeconds}s`); }
-  if (inc.prepSeconds != null && act === 'challenge') { c.prepSeconds = int(inc.prepSeconds, { min: 0, max: 600, label: 'Prep time' }); changes.push(`prep=${c.prepSeconds}s`); }
+  if (inc.prepSeconds != null) { c.prepSeconds = int(inc.prepSeconds, { min: 0, max: 600, label: 'Prep time' }); changes.push(`prep=${c.prepSeconds}s`); }
   if (inc.nominationLimit != null && 'nominationLimit' in c) { c.nominationLimit = int(inc.nominationLimit, { min: 1, max: 50, label: 'Nomination limit' }); changes.push(`nominationLimit=${c.nominationLimit}`); }
   if (inc.prompt != null && act === 'story') { c.prompt = cleanText(inc.prompt, 400, 'Prompt'); changes.push('prompt'); }
   if (inc.prompts != null && (act === 'icebreaker' || act === 'final')) {
@@ -908,13 +943,7 @@ H.update_config = (ctx, actor, p) => {
     changes.push('prompts');
   }
   if (act === 'icebreaker') {
-    if (inc.perPromptTargets != null) {
-      if (!Array.isArray(inc.perPromptTargets)) throw new ApiError(400, 'Per-prompt targets must be a list.');
-      c.perPromptTargets = inc.perPromptTargets.map((x) => int(x, { min: 0, max: 500, label: 'Per-prompt target' }));
-      changes.push('perPromptTargets');
-    }
-    while ((c.perPromptTargets || []).length < c.prompts.length) c.perPromptTargets.push(0);
-    c.perPromptTargets = c.perPromptTargets.slice(0, c.prompts.length);
+    delete c.perPromptTargets; // older sessions: one question per speaker now
     if (inc.groupASize != null) c.groupASize = int(inc.groupASize, { min: 0, max: 200, label: 'Group A size' });
     if (inc.groupBSize != null) c.groupBSize = int(inc.groupBSize, { min: 0, max: 200, label: 'Group B size' });
   }
@@ -973,7 +1002,7 @@ H.reopen_session = (ctx, actor) => {
 H.cohost_create = (ctx, actor, p) => {
   const name = cleanName(p.name || 'Co-host');
   const token = randomToken();
-  ctx.db.prepare('UPDATE sessions SET cohost_hash = ?, cohost_name = ? WHERE id = ?').run(hashToken(token), name, ctx.s.id);
+  ctx.db.prepare('UPDATE sessions SET cohost_hash = ?, cohost_name = ?, cohost_can_advance = 1 WHERE id = ?').run(hashToken(token), name, ctx.s.id);
   audit(ctx, actor, 'cohost_assigned', `${name}${ctx.s.cohost_hash ? ' (previous co-host link revoked)' : ''}`);
   return { message: `Co-host link created for ${name}.`, cohostToken: token };
 };
@@ -1047,28 +1076,52 @@ H.score_set = (ctx, actor, p) => {
   return { message: `Scores saved for ${person.name}.` };
 };
 
-H.winner_add = (ctx, actor, p) => {
-  const person = requireParticipant(ctx, p.participantId);
-  try {
-    ctx.db.prepare('INSERT INTO winners (session_id, participant_id, note, created_at) VALUES (?, ?, ?, ?)').run(ctx.s.id, person.id, p.note ? String(p.note).slice(0, 200) : null, now());
-  } catch (e) {
-    if (/UNIQUE/.test(e.message)) throw new ApiError(409, `${person.name} is already recorded as a winner.`);
-    throw e;
+// Winners (per activity) ---------------------------------------------------------------
+// The host submits the list; it stays hidden until the co-host presents it.
+
+H.winners_submit = (ctx, actor, p) => {
+  requireLive(ctx);
+  const act = p.activity || ctx.s.winners_act || ctx.s.current_activity;
+  if (!ACTIVITY_ORDER.includes(act) || !ctx.acts[act]) throw new ApiError(400, 'Pick winners for one of the four activities.');
+  if (ctx.acts[act].status === 'pending') throw new ApiError(409, `${L.title(act)} hasn’t started yet.`);
+  const raw = Array.isArray(p.entries) ? p.entries : [];
+  const entries = [];
+  const seen = new Set();
+  for (const e of raw) {
+    let entry;
+    if (e && e.participantId != null) {
+      const person = requireParticipant(ctx, e.participantId);
+      if (!ctx.turns.some((t) => t.participant_id === person.id && t.activity === act && t.status === 'done')) throw new ApiError(409, `${person.name} didn’t speak in ${L.title(act)}. Use the “Other” box if you really mean them.`);
+      entry = { participantId: person.id, name: person.name };
+    } else {
+      entry = { participantId: null, name: cleanText(e && e.name, 60, 'Winner name') };
+    }
+    const k = nameKey(entry.name);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    entries.push(entry);
   }
-  audit(ctx, actor, 'winner_add', person.name);
-  return { message: `${person.name} recorded as a winner.` };
+  if (!entries.length) throw new ApiError(400, 'Pick at least one winner.');
+  if (entries.length > MAX_WINNERS) throw new ApiError(400, `Up to ${MAX_WINNERS} winners per activity.`);
+  const old = L.winnersRow(ctx, act);
+  if (old && old.presented_at && !p.force) throw new ApiError(409, 'Please confirm', { needsConfirm: true, issues: [`The ${L.title(act)} winners are already on screen. Changing them takes them off the screen until the co-host presents again.`] });
+  ctx.db.prepare('INSERT INTO activity_winners (session_id, activity, entries, submitted_at, submitted_by, presented_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(session_id, activity) DO UPDATE SET entries = excluded.entries, submitted_at = excluded.submitted_at, submitted_by = excluded.submitted_by, presented_at = NULL')
+    .run(ctx.s.id, act, JSON.stringify(entries), now(), actor.label);
+  audit(ctx, actor, old ? 'winners_updated' : 'winners_submitted', `${L.title(act)}: ${entries.map((e) => e.name).join(', ')}`);
+  return { message: old ? 'Winner list updated. The co-host can present it.' : 'Winner list sent to the co-host. It’s not on screen yet.' };
 };
 
-H.winner_remove = (ctx, actor, p) => {
-  ctx.db.prepare('DELETE FROM winners WHERE session_id = ? AND participant_id = ?').run(ctx.s.id, Number(p.participantId));
-  audit(ctx, actor, 'winner_remove', nameOf(ctx, Number(p.participantId)));
-  return { message: 'Winner removed.' };
-};
-
-H.show_winners = (ctx, actor, p) => {
-  ctx.db.prepare('UPDATE sessions SET show_winners = ? WHERE id = ?').run(p.show ? 1 : 0, ctx.s.id);
-  if (p.show) setFlash(ctx, 'And the winners are… 🏆', null, 'celebrate');
-  return { message: p.show ? 'Winners shown on screen.' : 'Winners hidden.' };
+H.winners_present = (ctx, actor, p) => {
+  canRunFlow(ctx, actor);
+  requireLive(ctx);
+  const act = ctx.s.winners_act;
+  if (!act) throw new ApiError(409, 'There’s no winners announcement waiting right now.');
+  const row = L.winnersRow(ctx, act);
+  if (!row) throw new ApiError(409, 'The host hasn’t sent the winner list yet.');
+  if (row.presented_at) return { message: 'The winners are already on screen.' };
+  ctx.db.prepare('UPDATE activity_winners SET presented_at = ? WHERE session_id = ? AND activity = ?').run(now(), ctx.s.id, act);
+  audit(ctx, actor, 'winners_presented', `${L.title(act)}: ${L.parseJson(row.entries, []).map((e) => e.name).join(', ')}`);
+  return { message: 'Winners are on the Presentation Screen! 🏆' };
 };
 
 // ---- session creation / join -------------------------------------------------------

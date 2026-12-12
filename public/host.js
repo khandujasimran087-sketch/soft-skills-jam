@@ -13,6 +13,7 @@
   const $ = (id) => document.getElementById(id);
   const ACTS = ['icebreaker', 'story', 'challenge', 'final'];
   const SEQ = ['lobby', ...ACTS, 'wrapup'];
+  const WINNERS = 3; // at most 3 winners per activity
   const TIE_MS = 1500; // volunteers this close together count as a tie: host decides
   const SOURCE = { volunteer: 'volunteered', assigned: 'picked by host', random: 'random pick', nomination: 'nominated', manual: 'added by host', final: 'final round' };
   const NOM_STATUS = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn', expired: 'Expired' };
@@ -202,6 +203,7 @@
       const notes = document.querySelector(`[data-keep="sn-${p.pid}"]`).value;
       run('score_set', { participantId: p.pid, scores, notes });
     },
+    winnersDialog: (p) => winnersDialog(p.act),
     editTitle: async () => {
       const f = await ask({ title: 'Session name', body: `<div class="field"><input type="text" name="title" maxlength="80" value="${esc(S.title)}" required></div>`, ok: 'Save' });
       if (f) run('set_title', { title: f.get('title') });
@@ -229,7 +231,7 @@
     const t = SS.ACT_TITLES[act];
     let body = `<div class="field"><label>Speaking target</label><input type="number" name="target" min="0" max="500" value="${c.target}"><small>${act === 'final' ? '0 = everyone who hasn’t spoken yet.' : 'How many people should actually speak. Past records are kept if you change this.'}</small></div>`;
     if (act === 'icebreaker') {
-      body += `<div class="field"><label>Prompts and how many speakers each</label><small>One prompt per line. The number after “|” is how many speakers for that prompt.</small><textarea name="prompts" rows="5">${esc(c.prompts.map((p, i) => `${p} | ${c.perPromptTargets[i] ?? 0}`).join('\n'))}</textarea></div>
+      body += `<div class="field"><label>Questions</label><small>One per line. Each speaker gets the next unused question when their turn starts.</small><textarea name="prompts" rows="8">${esc(c.prompts.join('\n'))}</textarea></div>
         <div class="row"><div class="field"><label>Group A size (Story Chain nominators)</label><input type="number" name="groupASize" min="0" max="200" value="${c.groupASize}"></div>
         <div class="field"><label>Group B size (60-Second nominators)</label><input type="number" name="groupBSize" min="0" max="200" value="${c.groupBSize}"></div></div>`;
     }
@@ -240,23 +242,43 @@
       const cats = [...new Set(S.topics.map((x) => x.category))];
       body += `<div class="field"><label>Topic categories for random picks</label>${cats.map((x) => `<label class="row" style="font-weight:600"><input type="checkbox" name="cat" value="${esc(x)}" ${c.categories.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>`;
     }
-    if (act === 'challenge') body += `<div class="field"><label>Prep time before speaking</label><select name="prepSeconds">${[0, 30, 60, 90, 120].map((x) => `<option value="${x}" ${Number(c.prepSeconds ?? 60) === x ? 'selected' : ''}>${x ? `${x} seconds` : 'No prep time'}</option>`).join('')}</select><small>The speaker sees their topic and plans. Then you ask if they’re ready and start the speaking timer.</small></div>`;
-    body += `<div class="field"><label>${act === 'challenge' ? 'Speaking time' : 'Timer length'} (seconds)</label><input type="number" name="timerSeconds" min="5" max="3600" value="${c.timerSeconds}"></div>`;
+    if (act !== 'story') body += `<div class="field"><label>Prep time before speaking</label><select name="prepSeconds">${[...new Set([0, 15, 30, 45, 60, 90, 120, Number(c.prepSeconds || 0)])].sort((x, y) => x - y).map((x) => `<option value="${x}" ${Number(c.prepSeconds || 0) === x ? 'selected' : ''}>${x ? `${x} seconds` : 'No prep time'}</option>`).join('')}</select><small>The speaker sees their ${act === 'challenge' ? 'topic' : 'question'} and plans. Then you start the speaking timer.</small></div>`;
+    body += `<div class="field"><label>${act === 'story' ? 'Think + speak time' : 'Speaking time'} (seconds)</label><input type="number" name="timerSeconds" min="5" max="3600" value="${c.timerSeconds}"></div>`;
     const f = await ask({ title: `${t} settings`, body, ok: 'Save' });
     if (!f) return;
     const cfg = { target: Number(f.get('target')), timerSeconds: Number(f.get('timerSeconds')) };
     if (act === 'icebreaker') {
       const lines = String(f.get('prompts')).split('\n').map((x) => x.trim()).filter(Boolean);
-      cfg.prompts = lines.map((l) => l.replace(/\s*\|\s*\d+\s*$/, ''));
-      cfg.perPromptTargets = lines.map((l) => { const m = /\|\s*(\d+)\s*$/.exec(l); return m ? Number(m[1]) : 0; });
+      cfg.prompts = lines;
       cfg.groupASize = Number(f.get('groupASize'));
       cfg.groupBSize = Number(f.get('groupBSize'));
     }
     if (act === 'final') cfg.prompts = String(f.get('prompts')).split('\n').map((x) => x.trim()).filter(Boolean);
     if (act === 'story') cfg.prompt = f.get('prompt');
     if (act === 'story' || act === 'challenge') cfg.nominationLimit = Number(f.get('nominationLimit'));
-    if (act === 'challenge') { cfg.categories = f.getAll('cat'); cfg.prepSeconds = Number(f.get('prepSeconds')); }
+    if (act === 'challenge') cfg.categories = f.getAll('cat');
+    if (act !== 'story') cfg.prepSeconds = Number(f.get('prepSeconds'));
     run('update_config', { activity: act, config: cfg });
+  }
+
+  // Host picks winners from the people who spoke in that activity, plus an "Other" box.
+  async function winnersDialog(act) {
+    const speakers = S.speakersByActivity[act] || [];
+    const prev = (S.winnersByActivity[act] || {}).entries || [];
+    const picked = new Set(prev.filter((e) => e.participantId).map((e) => e.participantId));
+    const others = prev.filter((e) => !e.participantId).map((e) => e.name).join('\n');
+    const body = `<p class="muted" style="margin-top:0">Pick <b>up to ${WINNERS} winners</b> (1 or 2 is fine too). Nothing shows on screen until the co-host presses <b>Present Winners</b>.</p><p style="margin:0 0 0.5rem"><span class="pill" id="winCount"></span></p>
+      ${speakers.length ? `<div class="win-list">${speakers.map((x) => `<label class="win-opt"><input type="checkbox" name="pid" value="${x.id}" ${picked.has(x.id) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}</div>` : '<p class="empty">Nobody was marked Done in this activity.</p>'}
+      <div class="field" style="margin-top:0.8rem"><label>Other (optional)</label><small>Someone not in the list, or a team name. One per line.</small><textarea name="other" rows="2" maxlength="300">${esc(others)}</textarea></div>`;
+    const count = (b) => b.querySelectorAll('input[name=pid]:checked').length + String(b.querySelector('textarea[name=other]').value).split('\n').filter((x) => x.trim()).length;
+    const paint = (b) => { const n = count(b); const el = b.querySelector('#winCount'); el.textContent = `${n} of ${WINNERS} picked`; el.className = `pill ${n === WINNERS ? 'pill-ok' : n > WINNERS ? 'pill-bad' : ''}`; };
+    const f = await ask({ title: `🏆 ${SS.ACT_TITLES[act]}: pick up to ${WINNERS} winners`, body, ok: 'Submit Winners', onOpen: (b) => { paint(b); b.oninput = () => paint(b); b.onchange = () => paint(b); } });
+    if (!f) return;
+    const entries = f.getAll('pid').map((id) => ({ participantId: Number(id) }));
+    for (const n of String(f.get('other') || '').split('\n').map((x) => x.trim()).filter(Boolean)) entries.push({ name: n });
+    if (!entries.length) return SS.toast('Tick at least one winner.', 'err');
+    if (entries.length > WINNERS) { SS.toast(`Up to ${WINNERS} winners. You picked ${entries.length}.`, 'err'); return winnersDialog(act); }
+    run('winners_submit', { activity: act, entries });
   }
 
   function topicsBody(filterCat) {
@@ -426,87 +448,154 @@
     const next = nextKey();
     let ctl = '';
     if (S.status === 'live' && canFlow()) {
-      if (S.activity.status === 'active') ctl += btn('end_activity', `End ${esc(S.activity.title)}`, 'btn-sm btn-ghost');
-      if (next) ctl += btn('advance', `${cur === 'lobby' ? 'Start' : 'Next:'} ${esc(SS.ACT_TITLES[next])} →`, 'btn-sm btn-ghost');
+      if (S.activity.status === 'active') ctl += btn('end_activity', `■ End ${esc(S.activity.title)}`, 'btn-sm btn-ghost');
+      else if (next) ctl += btn('advance', `${cur === 'lobby' ? 'Start' : 'Continue:'} ${esc(SS.ACT_TITLES[next])} →`, 'btn-sm btn-ghost');
     }
     SS.patch($('flow'), `${steps}<span class="grow"></span>${ctl}`);
   }
 
-  // The single most useful next step, so nobody has to work out what to do.
+  // ---- Step-by-step guide ------------------------------------------------------------------
+  // One clear next step at a time: where we are in the session, where we are in this
+  // person's turn, and one big button for the thing to do now.
+  const ACT_NUM = { icebreaker: 1, story: 2, challenge: 3, final: 4 };
+  const big = (a, label, p, cls = 'btn-primary') => btn(a, label, `btn-lg ${cls}`, p);
+  const secs = (k, f) => Number((S.configs[k] || {})[f] || 0);
+
+  // Steps of ONE person's turn, per activity.
+  function turnSteps(act) {
+    const prep = secs(act, 'prepSeconds');
+    const speak = secs(act, 'timerSeconds');
+    const pick = { icebreaker: 'Accept volunteer', story: 'Approve nomination', challenge: 'Approve nomination', final: 'Add to queue' }[act];
+    const s = [{ k: 'pick', label: pick }, { k: 'call', label: 'Call them up' }];
+    if (act === 'challenge') s.push({ k: 'topic', label: 'Give a topic' });
+    if (prep) s.push({ k: 'prep', label: `Prep time ${prep}s` });
+    s.push({ k: 'speak', label: act === 'story' ? `Think + speak ${speak}s` : `Speaking ${speak}s` });
+    s.push({ k: 'finish', label: 'Done or Skip' });
+    return s;
+  }
+  function turnStepNow(act) {
+    const cur = S.current;
+    const t = S.timer;
+    if (!cur) return S.queue.length ? 'call' : 'pick';
+    if (act === 'challenge' && !cur.topic) return 'topic';
+    if (t.phase === 'prep') return timerZero() ? 'speak' : 'prep';
+    if (t.state === 'idle') return secs(act, 'prepSeconds') ? 'prep' : 'speak';
+    if (timerZero()) return 'finish';
+    return 'speak';
+  }
+  function stepperHtml(steps, nowKey, title) {
+    const i = steps.findIndex((x) => x.k === nowKey);
+    return `<div class="stepper">${title ? `<span class="stepper-t">${title}</span>` : ''}${steps.map((x, j) => `<span class="sp ${j < i ? 'done' : j === i ? 'now' : ''}"><b>${j < i ? '✓' : j + 1}</b>${esc(x.label)}</span>`).join('<i class="sp-line"></i>')}</div>`;
+  }
+  // Steps of the whole activity.
+  function actSteps() {
+    return [{ k: 'start', label: 'Start activity' }, { k: 'turns', label: 'Run the turns' }, { k: 'end', label: 'End activity' }, { k: 'pick', label: 'Host picks winners' }, { k: 'present', label: 'Present winners' }, { k: 'next', label: 'Continue' }];
+  }
+  function actStepNow() {
+    const w = S.winnersStep;
+    if (w) return w.presented ? 'next' : w.submitted ? 'present' : 'pick';
+    const p = S.progress;
+    if (S.activity.status === 'active' && p && p.target && p.done >= p.target && !S.current && S.currentActivity !== 'final') return 'end';
+    return 'turns';
+  }
+
+  function winnersCoach() {
+    const w = S.winnersStep;
+    const next = nextKey();
+    const nextLabel = next === 'wrapup' ? 'the wrap-up' : `Activity ${ACT_NUM[next]}: ${SS.ACT_TITLES[next]}`;
+    const left = Math.max(0, Math.ceil((w.startedAt + w.intermissionMs - SS.clock.now()) / 1000));
+    const screen = left > 0 ? `The screen shows a ${Math.round(w.intermissionMs / 1000)}s break (${left}s left).` : 'The screen says “Finalising the winners…”.';
+    const names = w.pending ? w.pending.map((e) => e.name).join(', ') : '';
+    if (w.presented && w.activity === 'icebreaker' && !S.groupsConfirmed) {
+      return isHost
+        ? { ico: '👥', lbl: 'Before Activity 2', msg: 'Winners are on screen. Now confirm the nominator groups.', hint: 'Group A nominates for Story Chain, Group B for the 60-Second Challenge. Only people who actually spoke are in a group.', btns: big('tab', 'Review groups →', { tab: 'groups' }) }
+        : { ico: '👥', lbl: 'Before Activity 2', msg: 'Winners are on screen. Waiting for the host to confirm the nominator groups.', hint: 'You can continue once the groups are confirmed.', btns: '' };
+    }
+    if (w.presented) {
+      return { ico: '🏆', lbl: 'Winners are on screen', msg: `${w.title} winners: ${names}`, hint: `Take a moment to cheer! When you’re ready, move on to ${nextLabel}.`, btns: canFlow() ? big('advance', `Continue to ${next === 'wrapup' ? 'wrap-up' : 'next activity'} →`, null, 'btn-done') : '' };
+    }
+    if (w.submitted) {
+      return { ico: '📨', lbl: 'Winner list received — ready to announce', msg: names, hint: `${screen} Press the button to show the winners now.${isHost ? ' You can still change the list first.' : ''}`, btns: (canFlow() ? big('winners_present', '🏆 Present Winners', null, 'btn-done') : '') + (isHost ? btn('winnersDialog', 'Change list', 'btn-ghost', { act: w.activity }) : '') };
+    }
+    if (isHost) return { ico: '🏆', lbl: `${w.title} ended`, msg: `Pick the ${w.title} winners.`, hint: `${screen} Your list is sent to the co-host. It doesn’t show on screen until they press Present.`, btns: big('winnersDialog', '🏆 Pick winners', { act: w.activity }) };
+    return { ico: '⏳', lbl: `${w.title} ended`, msg: 'Waiting for the host to send the winners…', hint: `${screen} As soon as the host submits, a Present Winners button appears here.`, btns: '' };
+  }
+
   function coachState() {
     const act = S.currentActivity;
     const a = S.activity;
     const next = nextKey();
-    const nextLabel = next ? SS.ACT_TITLES[next] : '';
-    const flowBtn = (label) => (canFlow() ? btn('advance', label, 'btn-primary') : '');
     if (S.status !== 'live') return { ico: '🌙', msg: 'This session has ended.', hint: 'Participants see a “session closed” message. Export the results from the ⋯ More menu.', btns: isHost ? btn('exportCsv', '⬇ Export results', 'btn-primary') + btn('reopen_session', 'Reopen', 'btn-ghost') : '' };
     if (act === 'lobby') {
       const n = S.participants.length;
-      if (!linkCopied && !n) return { ico: '🔗', msg: 'First, invite your students.', hint: 'Copy the participant link and paste it into the Google Meet chat.', btns: btn('copyJoin', '🔗 Copy participant link', 'btn-primary') };
-      if (!S.screensOpen) return { ico: '🖥️', msg: 'Open the Presentation Screen and share it in Meet.', hint: 'In Meet: Present now → A tab → choose the Presentation tab.', btns: btn('openPresent', '🖥️ Open Presentation Screen', 'btn-primary') };
-      return { ico: '🧊', msg: n ? `${n} student${n === 1 ? ' has' : 's have'} joined. Start whenever you’re ready.` : 'Waiting for students to join…', hint: 'Late arrivals can still join and take part later.', btns: flowBtn('Start Icebreakers →') };
+      const ls = [{ k: 'link', label: 'Share student link' }, { k: 'screen', label: 'Open Presentation Screen' }, { k: 'wait', label: 'Wait for students' }, { k: 'go', label: 'Start Activity 1' }];
+      if (!linkCopied && !n) return { ico: '🔗', lbl: 'Step 1 of 4', msg: 'Invite your students.', hint: 'Copy the student link and paste it into the Google Meet chat.', btns: big('copyJoin', '🔗 Copy student link'), steps: stepperHtml(ls, 'link', 'Getting ready') };
+      if (!S.screensOpen) return { ico: '🖥️', lbl: 'Step 2 of 4', msg: 'Open the Presentation Screen and share it in Meet.', hint: 'In Meet: Present now → A tab → choose the Presentation tab.', btns: big('openPresent', '🖥️ Open Presentation Screen'), steps: stepperHtml(ls, 'screen', 'Getting ready') };
+      return { ico: '🧊', lbl: n ? 'Step 4 of 4' : 'Step 3 of 4', msg: n ? `${n} student${n === 1 ? ' has' : 's have'} joined. Start Activity 1 when you’re ready.` : 'Waiting for students to join…', hint: 'Late arrivals can still join and take part later.', btns: canFlow() ? big('advance', '▶ Start Activity 1: Icebreakers') : '', steps: stepperHtml(ls, n ? 'go' : 'wait', 'Getting ready') };
     }
-    if (act === 'wrapup') return { ico: '🎉', msg: 'That’s a wrap! Great session.', hint: 'Export the results, then end the session when everyone has left.', btns: isHost ? btn('exportCsv', '⬇ Export results', 'btn-primary') + btn('end_session', 'End session', 'btn-ghost', null, 'data-confirm="End the session for everyone?"') : '' };
+    if (act === 'wrapup') return { ico: '🎉', msg: 'That’s a wrap! Great session.', hint: 'All the winners are on the Presentation Screen. Export the results, then end the session.', btns: isHost ? btn('exportCsv', '⬇ Export results', 'btn-primary') + btn('end_session', 'End session', 'btn-ghost', null, 'data-confirm="End the session for everyone?"') : '' };
 
+    const head = `Activity ${ACT_NUM[act]} of 4 · ${a.title}`;
+    const aSteps = stepperHtml(actSteps(), actStepNow(), head);
+    if (S.winnersStep) return { ...winnersCoach(), steps: aSteps };
     if (a.status === 'done') {
-      if (act === 'icebreaker' && !S.groupsConfirmed) return { ico: '👥', msg: 'Icebreakers done! Check the nominator groups and confirm them.', hint: 'Group A nominates for Story Chain, Group B for the 60-Second Challenge. Only people who actually spoke are in a group.', btns: btn('tab', 'Review groups →', 'btn-primary', { tab: 'groups' }) };
-      return { ico: '➡️', msg: `${a.title} is finished.`, hint: next ? `Move on to ${nextLabel} when you’re ready.` : '', btns: flowBtn(`Next: ${esc(nextLabel)} →`) };
+      return { ico: '➡️', lbl: head, msg: `${a.title} is finished.`, hint: '', btns: canFlow() && next ? big('advance', `Continue to ${next === 'wrapup' ? 'wrap-up' : `Activity ${ACT_NUM[next]}`} →`) : '', steps: aSteps };
     }
+    const tSteps = (k) => aSteps + stepperHtml(turnSteps(act), k, S.current ? `${esc(S.current.name)}’s turn` : 'Next turn');
     const cur = S.current;
+    const prep = secs(act, 'prepSeconds');
+    const speak = secs(act, 'timerSeconds');
     if (cur) {
-      if (act === 'challenge' && !cur.topic) return { ico: '🎲', msg: `Give ${cur.name} a topic.`, hint: 'Pick a random one or choose from the topic bank. Next comes prep time.', btns: btn('random_topic', '🎲 Random topic', 'btn-primary') + btn('topics', '📚 Choose…', 'btn-ghost') };
-      if (act === 'challenge') {
-        const tm = S.timer;
-        const prep = S.configs.challenge.prepSeconds ?? 60;
-        const startSpeak = btn('start_speaking', `▶ Ready! Start ${S.configs.challenge.timerSeconds}s`, 'btn-primary');
-        if (tm.phase === 'prep') {
-          if (timerZero()) return { ico: '🙋', msg: `Prep time’s up. Ask ${cur.name}: “Are you ready?”`, hint: tm.speakerReady ? `${cur.name} tapped “I’m ready” on their phone. Start when you are.` : 'When they say yes, start the speaking timer. Need a little longer? Add 30 seconds.', btns: startSpeak + btn('timer', '+30s prep', 'btn-ghost', { op: 'add', seconds: 30 }) };
-          return tm.speakerReady
-            ? { ico: '✋', msg: `${cur.name} says they’re ready!`, hint: 'They tapped “I’m ready” during prep. Check in Meet, then start the speaking timer.', btns: startSpeak }
-            : { ico: '📝', msg: `${cur.name} is preparing.`, hint: 'They’re planning what to say. When prep ends you’ll ask if they’re ready. They can also tap “I’m ready” on their phone.', btns: startSpeak.replace('▶ Ready! Start', '▶ Start early:') + btn('timer', '+30s', 'btn-ghost', { op: 'add', seconds: 30 }) };
-        }
-        if (tm.state === 'idle') {
-          if (prep) return { ico: '📝', msg: `Give ${cur.name} ${prep} seconds to prepare.`, hint: 'Prep time helps them gather their thoughts. When it ends you’ll ask if they’re ready, then start the speaking timer.', btns: btn('start_prep', `⏳ Start ${prep}s prep`, 'btn-primary') + btn('start_prep', `${prep === 90 ? 60 : 90}s instead`, 'btn-ghost', { seconds: prep === 90 ? 60 : 90 }) + btn('start_speaking', 'No prep', 'btn-ghost') };
-          return { ico: '🙋', msg: `Ask ${cur.name}: “Are you ready?”`, hint: 'When they say yes, start the speaking timer.', btns: startSpeak };
-        }
+      const doneBtns = big('mark_done', '✓ Done', { turnId: cur.turnId }, 'btn-done') + big('mark_skip', '⏭ Skip (they passed)', { turnId: cur.turnId }, 'btn-skip') + btn('mark_done', '✍️ Answered in chat', 'btn-ghost', { turnId: cur.turnId, mode: 'chat' });
+      const k = turnStepNow(act);
+      if (k === 'topic') return { ico: '🎲', lbl: head, msg: `Give ${cur.name} a topic.`, hint: 'Pick a random one or choose from the topic bank. Next comes prep time.', btns: big('random_topic', '🎲 Random topic') + btn('topics', '📚 Choose…', 'btn-ghost'), steps: tSteps(k) };
+      if (k === 'prep' && S.timer.phase !== 'prep') {
+        return { ico: '📝', lbl: head, msg: `Start ${cur.name}’s ${prep}s prep time.`, hint: `${act === 'challenge' ? 'They see their topic' : 'Their question appears on screen and on their phone'} now. When prep ends, you start the speaking timer.`, btns: big('start_prep', `⏳ Start ${prep}s prep for ${esc(cur.name)}`) + btn('start_speaking', 'Skip prep, start speaking', 'btn-ghost') + btn('mark_skip', 'Skip (they passed)', 'btn-ghost', { turnId: cur.turnId }), steps: tSteps(k) };
       }
-      const chatBtn = btn('mark_done', '✍️ Answered in chat', 'btn-ghost', { turnId: cur.turnId, mode: 'chat' }, 'title="They typed their answer in the Meet chat. Counts as taking part."');
-      if (timerZero()) return { ico: '⏰', msg: `Time’s up! Did ${cur.name} speak?`, hint: 'Done counts as taking part, and so does an answer typed in the chat. Skip is a pass: it doesn’t count, and they stay eligible later.', btns: btn('mark_done', '✓ Done', 'btn-done', { turnId: cur.turnId }) + chatBtn + btn('mark_skip', 'Skip (pass)', 'btn-ghost', { turnId: cur.turnId }) + btn('timer', '+15s', 'btn-ghost', { op: 'add', seconds: 15 }) };
-      return { ico: '🎙️', msg: `${cur.name} is speaking.`, hint: 'When they finish, press Done. Prefer typing? “Answered in chat” counts too. Skip is a pass: no pressure, they stay eligible.', btns: btn('mark_done', '✓ Done', 'btn-done', { turnId: cur.turnId }) + chatBtn + btn('mark_skip', 'Skip (pass)', 'btn-ghost', { turnId: cur.turnId }) };
+      if (k === 'prep') {
+        return S.timer.speakerReady
+          ? { ico: '✋', lbl: head, msg: `${cur.name} says they’re ready!`, hint: 'They tapped “I’m ready” on their phone. Start the speaking timer.', btns: big('start_speaking', `▶ Start ${speak}s speaking`), steps: tSteps(k) }
+          : { ico: '📝', lbl: head, msg: `${cur.name} is preparing…`, hint: 'Wait for prep to end. They can tap “I’m ready” to start early.', btns: btn('start_speaking', `▶ Start ${speak}s speaking now`, 'btn-ghost') + btn('timer', '+15s prep', 'btn-ghost', { op: 'add', seconds: 15 }), steps: tSteps(k) };
+      }
+      if (k === 'speak' && (S.timer.phase === 'prep' || S.timer.state === 'idle')) {
+        const why = S.timer.phase === 'prep' ? 'Prep time’s up. ' : '';
+        return { ico: '🎙️', lbl: head, msg: `${why}Start ${cur.name}’s ${speak}s ${act === 'story' ? 'think-and-speak time' : 'speaking time'}.`, hint: act === 'story' ? 'Their 60 seconds include thinking and speaking, so press it as soon as they’re ready.' : 'Ask “Are you ready?” in Meet, then press start.', btns: big('start_speaking', `▶ Start ${speak}s ${act === 'story' ? 'timer' : 'speaking'}`) + (S.timer.phase === 'prep' ? btn('timer', '+15s prep', 'btn-ghost', { op: 'add', seconds: 15 }) : '') + btn('mark_skip', 'Skip (they passed)', 'btn-ghost', { turnId: cur.turnId }), steps: tSteps(k) };
+      }
+      if (k === 'finish') return { ico: '⏰', lbl: head, msg: `Time’s up! Did ${cur.name} speak?`, hint: 'Done counts as taking part (a chat answer too). Skip is a pass: it doesn’t count, and they can speak later.', btns: doneBtns + btn('timer', '+15s', 'btn-ghost', { op: 'add', seconds: 15 }), steps: tSteps(k) };
+      return { ico: '🎙️', lbl: head, msg: `${cur.name} is speaking.`, hint: 'When they finish, press Done. If they say “pass”, press Skip.', btns: doneBtns, steps: tSteps(k) };
     }
     const p = S.progress;
     const reached = p && p.target && p.done >= p.target && act !== 'final';
-    if (reached) {
-      return { ico: '🎯', msg: `Target reached: ${p.done} of ${p.target} spoke.`, hint: act === 'icebreaker' ? 'Ending Icebreakers shows a celebration and creates the nominator groups.' : 'End this activity when you’re ready, or keep going.', btns: canFlow() ? btn('end_activity', `End ${esc(a.title)}`, 'btn-primary') : '' };
-    }
-    if (S.queue.length) return { ico: '▶️', msg: `Call ${S.queue[0].name} up next.`, hint: `${S.queue.length} in the queue.`, btns: btn('next_speaker', `▶ Call ${esc(S.queue[0].name)}`, 'btn-primary') };
+    const endBtn = canFlow() ? big('end_activity', `■ End Activity ${ACT_NUM[act]}`, null, 'btn-done') : '';
+    if (reached) return { ico: '🎯', lbl: head, msg: `Target reached: ${p.done} of ${p.target} spoke. End the activity.`, hint: `Ending shows a 30-second break on screen while ${isHost ? 'you pick' : 'the host picks'} the winners.${act === 'icebreaker' ? ' It also creates the nominator groups.' : ''}`, btns: endBtn, steps: aSteps };
+    if (S.queue.length) return { ico: '▶️', lbl: head, msg: `Call ${S.queue[0].name} up.`, hint: `${S.queue.length} in the queue. Their ${act === 'challenge' ? 'topic' : 'question'} appears when you call them.`, btns: big('next_speaker', `▶ Call ${esc(S.queue[0].name)} up`), steps: tSteps('call') };
     if (act === 'icebreaker') {
       const ok = S.volunteers.filter((x) => x.eligible.ok);
       if (ok.length) {
         const [first, second] = ok;
         const tie = second && Math.abs(second.createdAt - first.createdAt) <= TIE_MS;
-        return { ico: '🙋', msg: tie ? `${first.name} and ${second.name} volunteered at the same moment.` : `${first.name} volunteered first.`, hint: tie ? 'It’s a tie, so you choose who goes first.' : `First come, first served.${ok.length > 1 ? ` ${ok.length - 1} more waiting.` : ''}`, btns: tie ? btn('accept_volunteer', `Accept ${esc(first.name)}`, 'btn-primary', { id: first.id }) + btn('accept_volunteer', `Accept ${esc(second.name)}`, 'btn-primary', { id: second.id }) : btn('accept_volunteer', `✓ Accept ${esc(first.name)}`, 'btn-primary', { id: first.id }) };
+        return { ico: '🙋', lbl: head, msg: tie ? `${first.name} and ${second.name} volunteered at the same moment.` : `${first.name} volunteered first. Accept them.`, hint: tie ? 'It’s a tie, so you choose who goes first.' : `First come, first served.${ok.length > 1 ? ` ${ok.length - 1} more waiting.` : ''}`, btns: tie ? big('accept_volunteer', `✓ Accept ${esc(first.name)}`, { id: first.id }) + big('accept_volunteer', `✓ Accept ${esc(second.name)}`, { id: second.id }) : big('accept_volunteer', `✓ Accept ${esc(first.name)}`, { id: first.id }), steps: tSteps('pick') };
       }
-      return { ico: '🙋', msg: 'Ask the room: who’s brave enough to go first?', hint: 'Students tap “I’ll go!” on their device. You can also pick someone at random.', btns: btn('random_pick', '🎲 Pick someone at random', 'btn-ghost', { pool: 'everyone' }) };
+      return { ico: '🙋', lbl: head, msg: 'Waiting for volunteers. Ask the room: who wants to go?', hint: 'Students tap “I’ll go!” on their phone. They show up here in the order they tapped.', btns: btn('random_pick', '🎲 Pick someone at random', 'btn-ghost', { pool: 'everyone' }) + (p && p.done ? endBtn.replace('btn-lg btn-done', 'btn-ghost') : ''), steps: tSteps('pick') };
     }
     if (act === 'story' || act === 'challenge') {
       const g = a.nominatingGroup;
-      if (!S.groupsConfirmed) return { ico: '👥', msg: 'Confirm the nominator groups first.', hint: 'Nobody can nominate until the groups are confirmed.', btns: btn('tab', 'Review groups →', 'btn-primary', { tab: 'groups' }) };
-      const pend = S.nominations.filter((n) => n.status === 'pending').length;
-      if (pend) return { ico: '🗳️', msg: `Review ${pend} nomination${pend === 1 ? '' : 's'}.`, hint: 'Approving puts the person in the queue. Rejecting tells the nominator.', btns: '' };
-      if (!a.nominationsOpen) return { ico: '🔒', msg: 'Nominations are closed and the queue is empty.', hint: 'Reopen nominations, add someone directly, or move on.', btns: btn('set_nominations_open', 'Reopen nominations', 'btn-primary', { open: true }) };
-      return { ico: '⏳', msg: `Waiting for Group ${g} to nominate speakers…`, hint: `Invite Group ${g} to check their devices. You can also add someone directly in the Line-up.`, btns: '' };
+      if (!S.groupsConfirmed) return { ico: '👥', lbl: head, msg: 'The host needs to confirm the nominator groups first.', hint: 'Nobody can nominate until the groups are confirmed.', btns: btn('tab', 'Review groups →', 'btn-primary btn-lg', { tab: 'groups' }), steps: aSteps };
+      const pend = S.nominations.filter((n) => n.status === 'pending' && n.nomineeEligible && n.nomineeEligible.ok);
+      if (pend.length) return { ico: '🗳️', lbl: head, msg: `${pend[0].nominee} was nominated by ${pend[0].nominator}. Approve?`, hint: `${pend.length} nomination${pend.length === 1 ? '' : 's'} waiting. Approving puts the person in the queue.`, btns: big('approve_nomination', `✓ Approve ${esc(pend[0].nominee)}`, { id: pend[0].id }) + btn('rejectWithReason', 'Reject', 'btn-ghost', { id: pend[0].id }), steps: tSteps('pick') };
+      if (!a.nominationsOpen) return { ico: '🔒', lbl: head, msg: 'Nominations are closed and the queue is empty.', hint: 'Reopen nominations, add someone directly, or end the activity.', btns: big('set_nominations_open', 'Reopen nominations', { open: true }) + (endBtn ? endBtn.replace('btn-lg btn-done', 'btn-ghost') : ''), steps: aSteps };
+      return { ico: '⏳', lbl: head, msg: `Waiting for Group ${g} to nominate…`, hint: `Ask Group ${g} to check their phones. You can also add someone directly in the Queue box below.`, btns: p && p.done && endBtn ? endBtn.replace('btn-lg btn-done', 'btn-ghost') : '', steps: tSteps('pick') };
     }
     if (act === 'final') {
-      if (p && p.allOffered) return { ico: '🏁', msg: 'Everyone who hadn’t spoken has had a chance.', hint: 'Wrap up when you’re ready.', btns: flowBtn('Wrap up →') };
-      return { ico: '🎤', msg: `${p ? p.notOffered : ''} people haven’t spoken yet. Give them the mic.`, hint: `Queue everyone in random order, or add people one by one.${S.participants.some((x) => x.listening) ? ' People marked 👂 listening today are left out.' : ''}`, btns: btn('queue_all_eligible', '🔀 Queue everyone (random order)', 'btn-primary', { order: 'random' }) };
+      if (p && p.allOffered) return { ico: '🏁', lbl: head, msg: 'Everyone who hadn’t spoken has had a chance. End the Final Round.', hint: 'Then the winners, then the wrap-up.', btns: endBtn, steps: aSteps };
+      return { ico: '🎤', lbl: head, msg: `${p ? p.notOffered : ''} people haven’t spoken yet. Put them in the queue.`, hint: `Queue everyone in random order, or add people one by one.${S.participants.some((x) => x.listening) ? ' People marked 👂 listening today are left out.' : ''}`, btns: big('queue_all_eligible', '🔀 Queue everyone (random order)', { order: 'random' }), steps: tSteps('pick') };
     }
     return { ico: '👋', msg: 'Ready.', hint: '', btns: '' };
   }
 
   function renderCoach() {
     const c = coachState();
-    SS.patch($('coach'), `<span class="ico">${c.ico}</span><div class="txt"><div class="lbl">What to do now</div><div class="msg">${esc(c.msg)}</div>${c.hint ? `<div class="hint">${esc(c.hint)}</div>` : ''}</div><div class="row">${c.btns}</div>`);
+    SS.patch($('coach'), `${c.steps ? `<div class="coach-steps">${c.steps}</div>` : ''}<div class="coach-main"><span class="ico">${c.ico}</span><div class="txt"><div class="lbl">${c.lbl ? `Do this now · ${esc(c.lbl)}` : 'Do this now'}</div><div class="msg">${esc(c.msg)}</div>${c.hint ? `<div class="hint">${esc(c.hint)}</div>` : ''}</div></div><div class="coach-btns">${c.btns}</div>`);
     let notes = '';
     if (conn !== 'live') notes += '<div class="note note-bad">⚠️ Real-time connection lost. Reconnecting… Changes may not appear until it’s back.</div>';
     for (const w of S.warnings) notes += `<div class="note note-warn">⚠️ ${esc(w)}</div>`;
@@ -521,7 +610,7 @@
       ['run', `▶ Run${pend ? ` <span class="count">${pend}</span>` : ''}`],
       ['people', `👥 People <span class="pill">${S.participants.length}</span>`],
       ['groups', `🗂️ Groups${S.activityStatus.icebreaker && S.activityStatus.icebreaker.status === 'done' && !S.groupsConfirmed ? ' <span class="count">!</span>' : ''}`],
-      isHost ? ['scores', '🏅 Scores'] : null,
+      isHost ? ['scores', '🏆 Winners & scores'] : null,
       ['setup', '⚙️ Setup'],
       ['log', '📝 Log'],
     ].filter(Boolean);
@@ -533,7 +622,7 @@
     const act = S.currentActivity;
     if (act === 'lobby') return SS.patch($('tab-run'), lobbyHtml());
     if (act === 'wrapup') return SS.patch($('tab-run'), wrapHtml());
-    SS.patch($('tab-run'), `<div class="run"><div>${stageHtml()}${turnsHtml()}</div><div class="lineup">${requestsHtml()}${queueHtml()}</div></div>`);
+    SS.patch($('tab-run'), `<div class="run"><div>${S.winnersStep && isHost ? winnersCardHtml() : ''}${stageHtml()}${turnsHtml()}</div><div class="lineup">${requestsHtml()}${queueHtml()}</div></div>`);
   }
 
   function lobbyHtml() {
@@ -564,7 +653,7 @@
   function wrapHtml() {
     const none = S.participants.filter((p) => !Object.keys(p.spoke).length);
     const by = ACTS.map((k) => `<li><span class="name">${esc(SS.ACT_TITLES[k])}</span><b>${S.activityStatus[k].done}</b>&nbsp;spoke</li>`).join('');
-    return `<div class="run"><div class="card"><div class="sec-h"><h2>🎉 Session summary</h2></div><ul class="list">${by}</ul>
+    return `<div class="run"><div>${winnersCardHtml()}</div><div class="card"><div class="sec-h"><h2>🎉 Session summary</h2></div><ul class="list">${by}</ul>
       <p style="margin-top:0.8rem"><b>${S.participants.length - none.length}</b> of ${S.participants.length} participants actually spoke.</p>
       ${none.length ? `<details><summary>${none.length} didn’t speak</summary><p class="muted">${none.map((p) => esc(p.name)).join(', ')}</p></details>` : ''}
       ${isHost ? `<div class="row" style="margin-top:1rem">${btn('exportCsv', '⬇ Export CSV', 'btn-primary')}${btn('exportJson', '⬇ Full data (JSON)', 'btn-ghost')}</div>` : ''}</div></div>`;
@@ -581,14 +670,17 @@
       h += topic ? `<div class="stage-prompt"><small class="muted">${esc(topic.category || '')} topic${S.current ? '' : ' · ready for the next speaker'}</small><br>${esc(topic.text)}</div>` : '<div class="stage-prompt empty-prompt">No topic yet. Pick one now or once the speaker is called.</div>';
       if (a.status === 'active') h += `<div class="pchips">${btn('random_topic', '🎲 Random topic', 'btn-sm btn-purple')}${btn('topics', '📚 Topic bank', 'btn-sm btn-ghost')}</div>`;
     } else {
-      h += a.prompt ? `<div class="stage-prompt">${esc(a.prompt)}</div>` : '<div class="stage-prompt empty-prompt">No prompt set.</div>';
-      if (a.promptCount > 1 && a.status === 'active') {
-        const per = S.progress && S.progress.perPrompt;
-        h += `<div class="pchips"><small class="muted">Show prompt:</small>${Array.from({ length: a.promptCount }, (_, i) => {
-          const pp = per && per[i];
-          const full = pp && pp.target && pp.done >= pp.target;
-          return `<button class="pchip ${i === a.promptIndex ? 'on' : ''} ${full ? 'full' : ''}" data-a="set_prompt_index" data-p='${JSON.stringify({ index: i })}' title="${esc(S.configs[act].prompts[i])}">${i + 1}${pp ? ` <small>${pp.done}/${pp.target}</small>` : ''}</button>`;
-        }).join('')}${act === 'final' ? btn('random_prompt', '🎲', 'btn-sm btn-ghost', null, 'title="Random prompt"') : ''}</div>`;
+      const perSpeaker = act === 'icebreaker' || act === 'final';
+      const shown = S.current ? S.current.prompt : a.prompt;
+      const label = perSpeaker ? (S.current ? `${esc(S.current.name)}’s question` : 'Next speaker’s question · hidden from students until you call them') : 'Story starter';
+      h += shown ? `<div class="stage-prompt"><small class="muted">${label}</small><br>${esc(shown)}</div>` : '<div class="stage-prompt empty-prompt">No prompt set.</div>';
+      if (perSpeaker && a.promptCount > 1 && a.status === 'active') {
+        const used = new Set(S.turns.filter((x) => x.status !== 'removed').map((x) => x.prompt));
+        h += `<div class="pchips"><small class="muted">Swap question:</small>${Array.from({ length: a.promptCount }, (_, i) => `<button class="pchip ${i === a.promptIndex ? 'on' : ''} ${used.has(S.configs[act].prompts[i]) && i !== a.promptIndex ? 'full' : ''}" data-a="set_prompt_index" data-p='${JSON.stringify({ index: i })}' title="${esc(S.configs[act].prompts[i])}">${i + 1}</button>`).join('')}${btn('random_prompt', '🎲', 'btn-sm btn-ghost', null, 'title="Random question"')}</div>`;
+      }
+      if (act === 'story' && S.story) {
+        const st = S.story;
+        h += `<div class="story-stage st-${st.key}"><b>Storyteller ${st.position} of ${st.target}: ${esc(st.label)}</b><br><small>${esc(st.text)}</small></div>`;
       }
     }
     // Progress
@@ -602,7 +694,7 @@
     const t = S.timer;
     const c = S.configs[act];
     const tb = [];
-    const chal = act === 'challenge' && cur && cur.topic;
+    const chal = cur && (act !== 'challenge' || cur.topic);
     const prepOn = t.phase === 'prep';
     if (chal && prepOn) tb.push(btn('start_speaking', '▶ Start speaking', 'btn-sm btn-primary'));
     if (chal && !prepOn && t.state === 'idle') {
@@ -708,7 +800,8 @@
     });
     const dots = (p) => `<span class="dots" title="${ACTS.map((k) => `${SS.ACT_TITLES[k]}: ${p.spoke[k] ? 'spoke' : p.skipped[k] ? 'skipped' : '—'}`).join('\n')}">${ACTS.map((k) => `<i class="${p.spoke[k] ? 'on' : p.skipped[k] ? 'skip' : ''}"></i>`).join('')}</span>`;
     const rows = list.map((p) => {
-      const status = p.queued ? (p.queued.status === 'current' ? '<span class="pill pill-a">speaking</span>' : '<span class="pill pill-a">queued</span>') : '';
+      const STC = { 'In progress': 'pill-a', Done: 'pill-ok', Skipped: 'pill-warn', 'In queue': 'pill-b', 'Not started': '' };
+      const status = p.status ? `<span class="pill ${STC[p.status]}" title="In ${esc(SS.ACT_TITLES[curAct])}">${esc(p.status)}</span>` : '';
       const elig = ACTS.includes(curAct) && !p.eligible.ok && !p.queued && !Object.keys(p.spoke).length ? `<small class="muted">${esc(p.eligible.reason)}</small>` : '';
       let row = `<tr data-row="${p.id}" style="cursor:pointer"><td style="width:12px"><span class="online ${p.online ? 'on' : ''}" title="${p.online ? 'Online' : 'Offline'}"></span></td>
         <td><span class="pname">${esc(p.name)}</span> ${p.listening ? '<span class="pill" title="Asked not to be picked to speak today">👂 listening</span> ' : ''}${p.group ? `<span class="pill ${p.group === 'A' ? 'pill-a' : 'pill-b'}">Group ${p.group}</span>` : ''} ${status}<br>${elig}</td>
@@ -759,7 +852,6 @@
   function renderScores() {
     const j = S.judging;
     const ids = [...new Set(S.participants.filter((p) => p.spoke.challenge).map((p) => p.id).concat(S.currentActivity === 'challenge' && S.current ? [S.current.participantId] : []))];
-    const winners = new Set(S.winners.map((w) => w.participantId));
     const scoreOf = (pid) => (S.scores.find((s) => s.participantId === pid) || { scores: {}, notes: '' });
     let h = `<div class="card"><div class="sec-h"><h2>🏅 60-Second Challenge scores <small class="muted">(only you see this)</small></h2>${btn('judging', 'Edit criteria', 'btn-xs btn-ghost')}</div>`;
     if (!ids.length) h += '<p class="empty">Speakers appear here once they take their 60-Second Challenge turn.</p>';
@@ -768,11 +860,21 @@
       const total = Object.values(sc.scores).reduce((x, y) => x + y, 0);
       h += `<div class="score-card"><div class="row between"><b>${esc(P(pid).name)}</b><span class="pill">${total}/${j.max * j.criteria.length}</span></div>
         <div class="score-row">${j.criteria.map((c, i) => `<label class="score-cell"><span>${esc(c)}</span><input type="number" min="0" max="${j.max}" data-keep="sc-${pid}-${i}" value="${sc.scores[c] ?? ''}" aria-label="${esc(c)} for ${esc(P(pid).name)}"></label>`).join('')}</div>
-        <div class="row"><input type="text" class="grow" data-keep="sn-${pid}" value="${esc(sc.notes || '')}" placeholder="Notes (optional)" maxlength="1000">${btn('saveScore', 'Save', 'btn-xs btn-purple', { pid })}${winners.has(pid) ? btn('winner_remove', '🏆 Winner ✕', 'btn-xs btn-done', { participantId: pid }) : btn('winner_add', '🏆 Mark winner', 'btn-xs btn-ghost', { participantId: pid })}</div></div>`;
+        <div class="row"><input type="text" class="grow" data-keep="sn-${pid}" value="${esc(sc.notes || '')}" placeholder="Notes (optional)" maxlength="1000">${btn('saveScore', 'Save', 'btn-xs btn-purple', { pid })}</div></div>`;
     }
     h += `<p class="muted-note">You decide the winners. Nothing is decided automatically from scores or speaking time.</p></div>`;
-    h += `<div class="card"><div class="sec-h"><h2>🏆 Winners</h2>${S.winners.length ? btn('show_winners', S.showWinners ? 'Hide from screen' : 'Show on Presentation Screen 🎉', 'btn-xs btn-purple', { show: !S.showWinners }) : ''}</div>${S.winners.length ? `<ul class="list">${S.winners.map((w) => `<li><span class="name">${esc(w.name)}${w.note ? ` <small class="muted">${esc(w.note)}</small>` : ''}</span>${btn('winner_remove', '✕', 'btn-xs btn-ghost icon-btn', { participantId: w.participantId })}</li>`).join('')}</ul>` : '<p class="empty">No winners recorded.</p>'}</div>`;
+    h = winnersCardHtml() + h;
     SS.patch($('tab-scores'), h);
+  }
+
+  function winnersCardHtml() {
+    const rows = ACTS.map((k) => {
+      const w = S.winnersByActivity[k];
+      const st = S.activityStatus[k].status;
+      const state = w ? (w.presented ? '<span class="pill pill-ok">On screen ✓</span>' : '<span class="pill pill-warn">Sent, not presented yet</span>') : '<span class="pill">Not picked</span>';
+      return `<li><span class="name">${S.activities.find((a) => a.key === k).emoji} ${esc(SS.ACT_TITLES[k])}<br><small class="muted">${w ? esc(w.entries.map((e) => e.name).join(', ')) : st === 'pending' ? 'Not started yet' : '—'}</small></span>${state}${st !== 'pending' && S.status === 'live' ? btn('winnersDialog', w ? 'Edit' : 'Pick', 'btn-xs btn-ghost', { act: k }) : ''}</li>`;
+    }).join('');
+    return `<div class="card"><div class="sec-h"><h2>🏆 Winners per activity</h2></div><ul class="list">${rows}</ul><p class="muted-note">You pick, the co-host presents. Winners are never chosen automatically.</p></div>`;
   }
 
   // ---- Setup tab ----------------------------------------------------------------------------
@@ -781,7 +883,7 @@
     const acts = ACTS.map((k) => {
       const c = S.configs[k];
       const sub = k === 'icebreaker' ? `Target ${c.target} · ${c.prompts.length} prompts · groups ${c.groupASize}/${c.groupBSize}` : k === 'final' ? `${c.prompts.length} prompts · ${c.target ? `target ${c.target}` : 'everyone left'}` : `Target ${c.target} · ${c.nominationLimit} nomination${c.nominationLimit === 1 ? '' : 's'} each`;
-      return row(`${S.activities.find((a) => a.key === k).emoji} ${esc(SS.ACT_TITLES[k])}`, `${esc(sub)} · ${k === 'challenge' ? `${c.prepSeconds ?? 60}s prep + ${c.timerSeconds}s speaking` : `${c.timerSeconds}s timer`}`, isHost ? btn('settings', 'Edit', 'btn-xs btn-ghost', { act: k }) : '');
+      return row(`${S.activities.find((a) => a.key === k).emoji} ${esc(SS.ACT_TITLES[k])}`, `${esc(sub)} · ${c.prepSeconds ? `${c.prepSeconds}s prep + ${c.timerSeconds}s speaking` : k === 'story' ? `${c.timerSeconds}s think + speak` : `${c.timerSeconds}s speaking`}`, isHost ? btn('settings', 'Edit', 'btn-xs btn-ghost', { act: k }) : '');
     }).join('');
     SS.patch($('tab-setup'), `<div class="setup-grid">
       <div class="card"><h2>Activities</h2>${acts}${row('📚 Topic bank', `${S.topics.length} topics for the 60-Second Challenge`, btn('topics', isHost ? 'Edit' : 'View', 'btn-xs btn-ghost'))}</div>
@@ -817,6 +919,7 @@
       el.classList.toggle('zero', zero);
     });
     if (zero !== wasZero) { wasZero = zero; renderCoach(); }
+    else if (S.winnersStep && !S.winnersStep.presented) renderCoach();
   }
   setInterval(tick, 200);
 

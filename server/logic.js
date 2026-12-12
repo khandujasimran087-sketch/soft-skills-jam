@@ -1,6 +1,6 @@
 'use strict';
 // Session loading, participation/eligibility rules and role-specific views.
-const { ACTIVITY_ORDER, ACTIVITY_META } = require('./defaults');
+const { ACTIVITY_ORDER, ACTIVITY_META, STORY_STAGES, STORY_TIME_NOTE, INTERMISSION_SECONDS, INTERMISSION_MESSAGES } = require('./defaults');
 
 const SPEAKING_ACTS = ACTIVITY_ORDER;
 const NOMINATION_GROUP = { story: 'A', challenge: 'B' };
@@ -176,14 +176,98 @@ function progress(ctx, act) {
     out.notOffered = notOffered.length;
     out.allOffered = notOffered.length === 0;
   }
-  if (act === 'icebreaker') {
-    const targets = a.config.perPromptTargets || [];
-    out.perPrompt = (a.config.prompts || []).map((_, i) => ({
-      done: ctx.turns.filter((t) => t.activity === act && t.status === 'done' && t.prompt_index === i).length,
-      target: Number(targets[i]) || 0,
-    }));
-  }
   return out;
+}
+
+// ---- Story Chain stages -----------------------------------------------------
+// Based on the PLANNED number of storytellers. With 10: 1-3 build, 4-6 twist,
+// 7 heads towards the ending, 8-10 conclude. Other numbers scale the same way.
+function storyPlan(target) {
+  const n = Math.max(1, Number(target) || 10);
+  if (n === 1) return { build: 0, twist: 0, toward: 0, conclude: 1 };
+  if (n === 2) return { build: 1, twist: 0, toward: 0, conclude: 1 };
+  if (n === 3) return { build: 1, twist: 1, toward: 0, conclude: 1 };
+  let build = Math.max(1, Math.round(n * 0.3));
+  let twist = Math.max(1, Math.round(n * 0.3));
+  while (n - build - twist - 1 < 1) { if (build >= twist) build--; else twist--; }
+  return { build, twist, toward: 1, conclude: n - build - twist - 1 };
+}
+
+function storyStageKey(position, target) {
+  const pl = storyPlan(target);
+  let p = position;
+  for (const k of ['build', 'twist', 'toward']) {
+    if (p <= pl[k]) return k;
+    p -= pl[k];
+  }
+  return 'conclude';
+}
+
+// Position comes from the order people actually told the story (Done turns), not IDs.
+function storyStage(ctx) {
+  const a = ctx.acts.story;
+  if (!a) return null;
+  const target = Number(a.config.target) || 10;
+  const position = doneCount(ctx, 'story') + 1;
+  const key = storyStageKey(position, target);
+  return { position, target, key, label: STORY_STAGES[key].label, short: STORY_STAGES[key].short, text: STORY_STAGES[key].text, note: STORY_TIME_NOTE };
+}
+
+// The stage a queued storyteller will get, so they can plan while waiting.
+function storyStageAt(ctx, position) {
+  const target = Number(ctx.acts.story.config.target) || 10;
+  const key = storyStageKey(position, target);
+  return { position, target, key, label: STORY_STAGES[key].label, short: STORY_STAGES[key].short, text: STORY_STAGES[key].text, note: STORY_TIME_NOTE };
+}
+
+// ---- Winners -----------------------------------------------------------------
+
+function winnersRow(ctx, act, presentedOnly) {
+  const r = ctx.db.prepare('SELECT * FROM activity_winners WHERE session_id = ? AND activity = ?').get(ctx.s.id, act);
+  if (!r || (presentedOnly && !r.presented_at)) return null;
+  return r;
+}
+
+// Public: names only once presented. Staff additionally see the pending list.
+function winnersStepView(ctx, staff) {
+  const act = ctx.s.winners_act;
+  if (!act) return null;
+  const r = winnersRow(ctx, act);
+  const presented = !!(r && r.presented_at);
+  const v = {
+    activity: act,
+    title: title(act),
+    emoji: (ACTIVITY_META[act] || {}).emoji,
+    startedAt: ctx.s.winners_started_at,
+    intermissionMs: INTERMISSION_SECONDS * 1000,
+    messages: INTERMISSION_MESSAGES,
+    submitted: !!r,
+    presented,
+    names: presented ? parseJson(r.entries, []).map((e) => e.name) : null,
+  };
+  if (staff && r) {
+    v.pending = parseJson(r.entries, []);
+    v.submittedAt = r.submitted_at;
+  }
+  return v;
+}
+
+function presentedWinners(ctx) {
+  const rows = ctx.db.prepare('SELECT * FROM activity_winners WHERE session_id = ? AND presented_at IS NOT NULL').all(ctx.s.id);
+  return ACTIVITY_ORDER.map((k) => rows.find((r) => r.activity === k))
+    .filter(Boolean)
+    .map((r) => ({ activity: r.activity, title: title(r.activity), emoji: (ACTIVITY_META[r.activity] || {}).emoji, names: parseJson(r.entries, []).map((e) => e.name) }));
+}
+
+// Per-person status in the current activity.
+function actStatus(ctx, pid, act) {
+  if (!SPEAKING_ACTS.includes(act)) return null;
+  const ts = ctx.turns.filter((t) => t.participant_id === pid && t.activity === act && t.status !== 'removed');
+  if (ts.some((t) => t.status === 'current')) return 'In progress';
+  if (ts.some((t) => t.status === 'done')) return 'Done';
+  if (ts.some((t) => t.status === 'queued')) return 'In queue';
+  if (ts.some((t) => t.status === 'skipped')) return 'Skipped';
+  return 'Not started';
 }
 
 // ---- Views -----------------------------------------------------------------
@@ -215,6 +299,8 @@ function publicView(ctx) {
   const cur = currentTurn(ctx);
   const nameOf = (pid) => (ctx.pById.get(pid) || {}).name || '?';
   const prompt = a ? activityPrompt(ctx, act) : { text: null };
+  // Icebreakers / Final Round: each speaker's question stays hidden until their turn starts.
+  const hidePrompt = (act === 'icebreaker' || act === 'final') && !(cur && cur.activity === act);
   let currentView = null;
   if (cur) {
     let curPrompt = cur.prompt;
@@ -248,8 +334,10 @@ function publicView(ctx) {
       status: a ? a.status : null,
       nominationsOpen: a ? a.nominationsOpen : false,
       nominatingGroup: NOMINATION_GROUP[act] || null,
-      prompt: prompt.text,
-      promptIndex: prompt.index,
+      prompt: hidePrompt ? null : prompt.text,
+      promptIndex: hidePrompt ? null : prompt.index,
+      prepSeconds: a ? Number(a.config.prepSeconds || 0) : 0,
+      speakSeconds: a ? Number(a.config.timerSeconds || 60) : 0,
       promptCount: prompt.count,
       topicCategory: prompt.category || null,
     },
@@ -270,9 +358,9 @@ function publicView(ctx) {
     progress: a ? progress(ctx, act) : null,
     groups: groupsView(ctx, false),
     flash,
-    winners: s.show_winners
-      ? ctx.db.prepare('SELECT participant_id FROM winners WHERE session_id = ? ORDER BY created_at').all(s.id).map((w) => nameOf(w.participant_id))
-      : null,
+    story: act === 'story' ? storyStage(ctx) : null,
+    winnersStep: winnersStepView(ctx, false),
+    winners: presentedWinners(ctx),
     participantCount: ctx.ps.length,
   };
 }
@@ -297,6 +385,7 @@ function participantSummary(ctx, p, act, online) {
     online: !!online,
     spoke,
     skipped,
+    status: actStatus(ctx, p.id, act),
     volunteered: ctx.vols.filter((v) => v.participant_id === p.id && v.status !== 'withdrawn').map((v) => v.activity),
     selected: [...new Set(ctx.turns.filter((t) => t.participant_id === p.id).map((t) => t.activity))],
     nominated: ctx.noms.filter((n) => n.nominee_id === p.id).map((n) => ({ activity: n.activity, status: n.status })),
@@ -314,6 +403,25 @@ function staffView(ctx, role, online) {
   const act = ctx.s.current_activity;
   const nameOf = (pid) => (pid && ctx.pById.get(pid) ? ctx.pById.get(pid).name : null);
   v.role = role;
+  // Staff see the question that's lined up next, even before the speaker is called.
+  if (ctx.acts[act]) {
+    const pr = activityPrompt(ctx, act);
+    v.activity.upcomingPrompt = pr.text;
+    v.activity.upcomingIndex = pr.index;
+    v.activity.prompt = pr.text;
+    v.activity.promptIndex = pr.index;
+  }
+  v.winnersStep = winnersStepView(ctx, true);
+  // People who spoke (Done) in each activity: the host picks winners from these.
+  v.speakersByActivity = {};
+  for (const k of ACTIVITY_ORDER) {
+    v.speakersByActivity[k] = ctx.turns.filter((t) => t.activity === k && t.status === 'done').map((t) => ({ id: t.participant_id, name: nameOf(t.participant_id) }));
+  }
+  v.winnersByActivity = {};
+  for (const k of ACTIVITY_ORDER) {
+    const r = winnersRow(ctx, k);
+    if (r) v.winnersByActivity[k] = { entries: parseJson(r.entries, []), presented: !!r.presented_at };
+  }
   v.participants = ctx.ps.map((p) => participantSummary(ctx, p, act, onlineIds.has(p.id)));
   v.onlineCount = ctx.ps.filter((p) => onlineIds.has(p.id)).length;
   v.screensOpen = online.screens || 0;
@@ -371,8 +479,6 @@ function staffView(ctx, role, online) {
   if (role === 'host') {
     v.judging = parseJson(ctx.s.judging, { criteria: [], max: 5 });
     v.scores = ctx.db.prepare('SELECT * FROM scores WHERE session_id = ?').all(ctx.s.id).map((r) => ({ participantId: r.participant_id, scores: parseJson(r.scores, {}), notes: r.notes }));
-    v.winners = ctx.db.prepare('SELECT * FROM winners WHERE session_id = ? ORDER BY created_at').all(ctx.s.id).map((w) => ({ participantId: w.participant_id, name: nameOf(w.participant_id), note: w.note }));
-    v.showWinners = !!ctx.s.show_winners;
   }
   return v;
 }
@@ -388,10 +494,6 @@ function warnings(ctx) {
     if (remainingTarget > available) {
       out.push(`Only ${available} eligible participant${available === 1 ? '' : 's'} for ${remainingTarget} remaining speaking spot${remainingTarget === 1 ? '' : 's'}. You can lower the target or continue with who’s available.`);
     }
-  }
-  if (act === 'icebreaker' && a) {
-    const sum = (a.config.perPromptTargets || []).reduce((x, y) => x + (Number(y) || 0), 0);
-    if (sum !== Number(a.config.target)) out.push(`Per-prompt targets add up to ${sum}, but the total target is ${a.config.target}.`);
   }
   // The Final Round forecast lives in the Log tab and in the confirmation before the Final Round.
   return out;
@@ -413,6 +515,10 @@ function participantView(ctx, pid) {
   if (turn) {
     const queued = ctx.turns.filter((t) => t.activity === act && t.status === 'queued');
     me.turn = { status: turn.status, position: turn.status === 'queued' ? queued.findIndex((t) => t.id === turn.id) + 1 : null };
+    if (act === 'story' && turn.status === 'queued') {
+      const ahead = queued.sort((x, y) => x.position - y.position).findIndex((t) => t.id === turn.id);
+      me.storyStage = storyStageAt(ctx, doneCount(ctx, 'story') + (currentTurn(ctx) ? 1 : 0) + ahead + 1);
+    }
   }
   // Volunteering (Icebreakers only).
   if (act === 'icebreaker') {
@@ -460,6 +566,9 @@ module.exports = {
   nominatorStatus,
   doneCount,
   forecast,
+  winnersRow,
+  storyPlan,
+  storyStageKey,
   currentTurn,
   activityPrompt,
   topicById,
