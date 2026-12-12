@@ -508,7 +508,7 @@
     const names = w.pending ? w.pending.map((e) => e.name).join(', ') : '';
     if (w.presented && w.activity === 'icebreaker' && !S.groupsConfirmed) {
       return isHost
-        ? { ico: '👥', lbl: 'Before Activity 2', msg: 'Winners are on screen. Now confirm the nominator groups.', hint: 'Group A nominates for Story Chain, Group B for the 60-Second Challenge. Only people who actually spoke are in a group.', btns: big('tab', 'Review groups →', { tab: 'groups' }) }
+        ? { ico: '👥', lbl: 'Before Activity 2', msg: 'Winners are on screen. Now confirm the nominator groups.', hint: 'Group A nominates for Story Chain, Group B for the 60-Second Challenge. Too few people? The Groups tab can add people who didn’t speak.', btns: big('tab', 'Review groups →', { tab: 'groups' }) }
         : { ico: '👥', lbl: 'Before Activity 2', msg: 'Winners are on screen. Waiting for the host to confirm the nominator groups.', hint: 'You can continue once the groups are confirmed.', btns: '' };
     }
     if (w.presented) {
@@ -586,15 +586,24 @@
         const tie = second && Math.abs(second.createdAt - first.createdAt) <= TIE_MS;
         return { ico: '🙋', lbl: head, msg: tie ? `${first.name} and ${second.name} volunteered at the same moment.` : `${first.name} volunteered first. Accept them.`, hint: tie ? 'It’s a tie, so you choose who goes first.' : `First come, first served.${ok.length > 1 ? ` ${ok.length - 1} more waiting.` : ''}`, btns: tie ? big('accept_volunteer', `✓ Accept ${esc(first.name)}`, { id: first.id }) + big('accept_volunteer', `✓ Accept ${esc(second.name)}`, { id: second.id }) : big('accept_volunteer', `✓ Accept ${esc(first.name)}`, { id: first.id }), steps: tSteps('pick') };
       }
-      return { ico: '🙋', lbl: head, msg: 'Waiting for volunteers. Ask the room: who wants to go?', hint: 'Students tap “I’ll go!” on their phone. They show up here in the order they tapped.', btns: btn('random_pick', '🎲 Pick someone at random', 'btn-ghost', { pool: 'everyone' }) + (p && p.done ? endBtn.replace('btn-lg btn-done', 'btn-ghost') : ''), steps: tSteps('pick') };
+      const done = p ? p.done : 0;
+      const [ga, gb] = groupSplit(done);
+      const short = done > 0 && p && p.target && done < p.target;
+      return { ico: '🙋', lbl: head, msg: 'Waiting for volunteers. Ask the room: who wants to go?', hint: `Students tap “I’ll go!” on their phone. They show up here in the order they tapped.${short ? ` Not enough volunteers? That’s fine: ${done} of ${p.target} have spoken. Pick someone at random, or end now and the groups split ${ga} + ${gb}.` : ''}`, btns: btn('random_pick', '🎲 Pick someone at random', 'btn-ghost', { pool: 'everyone' }) + (done && endBtn ? btn('end_activity', `■ End Icebreakers now (${done} spoke)`, 'btn-ghost') : '') + (isHost && short ? btn('tab', '✎ Change the numbers', 'btn-ghost', { tab: 'setup' }) : ''), steps: tSteps('pick') };
     }
     if (act === 'story' || act === 'challenge') {
       const g = a.nominatingGroup;
       if (!S.groupsConfirmed) return { ico: '👥', lbl: head, msg: 'The host needs to confirm the nominator groups first.', hint: 'Nobody can nominate until the groups are confirmed.', btns: btn('tab', 'Review groups →', 'btn-primary btn-lg', { tab: 'groups' }), steps: aSteps };
+      const pick = btn('random_pick', '🎲 Pick someone at random', 'btn-ghost', { pool: 'everyone' });
+      const endSmall = p && p.done && endBtn ? btn('end_activity', `■ End now (${p.done} spoke)`, 'btn-ghost') : '';
+      const left = S.participants.filter((x) => x.availability === 'present' && !x.listening && !Object.keys(x.spoke).length && !x.queued);
+      if (!left.length) return { ico: '🏁', lbl: head, msg: 'Everyone who is here has already spoken or is in the queue.', hint: `${p ? `${p.done} of ${p.target} spoke. ` : ''}That’s fine. End the activity.`, btns: endBtn, steps: aSteps };
+      const here = (S.groups[g] || []).filter((m) => { const x = S.participants.find((y) => y.id === m.id); return x && x.availability === 'present'; });
+      if (!here.length) return { ico: '🆘', lbl: head, msg: `Group ${g} has nobody here to nominate. Pick speakers yourself.`, hint: `Pick at random, or add someone in the Queue box below.${isHost ? ' You can also add people to Group ' + g + ' in the Groups tab.' : ''}`, btns: big('random_pick', '🎲 Pick someone at random', { pool: 'everyone' }) + (isHost ? btn('tab', `👥 Add people to Group ${g}`, 'btn-ghost', { tab: 'groups' }) : '') + endSmall, steps: tSteps('pick') };
       const pend = S.nominations.filter((n) => n.status === 'pending' && n.nomineeEligible && n.nomineeEligible.ok);
       if (pend.length) return { ico: '🗳️', lbl: head, msg: `${pend[0].nominee} was nominated by ${pend[0].nominator}. Approve?`, hint: `${pend.length} nomination${pend.length === 1 ? '' : 's'} waiting. Approving puts the person in the queue.`, btns: big('approve_nomination', `✓ Approve ${esc(pend[0].nominee)}`, { id: pend[0].id }) + btn('rejectWithReason', 'Reject', 'btn-ghost', { id: pend[0].id }), steps: tSteps('pick') };
-      if (!a.nominationsOpen) return { ico: '🔒', lbl: head, msg: 'Nominations are closed and the queue is empty.', hint: 'Reopen nominations, add someone directly, or end the activity.', btns: big('set_nominations_open', 'Reopen nominations', { open: true }) + (endBtn ? endBtn.replace('btn-lg btn-done', 'btn-ghost') : ''), steps: aSteps };
-      return { ico: '⏳', lbl: head, msg: `Waiting for Group ${g} to nominate…`, hint: `Ask Group ${g} to check their phones. You can also add someone directly in the Queue box below.`, btns: p && p.done && endBtn ? endBtn.replace('btn-lg btn-done', 'btn-ghost') : '', steps: tSteps('pick') };
+      if (!a.nominationsOpen) return { ico: '🔒', lbl: head, msg: 'Nominations are closed and the queue is empty.', hint: 'Reopen nominations, add someone directly, or end the activity.', btns: big('set_nominations_open', 'Reopen nominations', { open: true }) + pick + endSmall, steps: aSteps };
+      return { ico: '⏳', lbl: head, msg: `Waiting for Group ${g} to nominate…`, hint: `Ask Group ${g} to check their phones. Nobody nominating? Pick someone at random or add someone in the Queue box below.`, btns: pick + endSmall, steps: tSteps('pick') };
     }
     if (act === 'final') {
       if (p && p.allOffered) return { ico: '🏁', lbl: head, msg: 'Everyone who hadn’t spoken has had a chance. End the Final Round.', hint: 'Then the winners, then the wrap-up.', btns: endBtn, steps: aSteps };
@@ -842,6 +851,38 @@
   }
 
   // ---- Groups tab -------------------------------------------------------------------------
+  // Backup plan when too few people spoke in Icebreakers: show the ratio split and let the
+  // host add people who didn't speak, one by one or all at once.
+  function groupsBackupHtml(speakers, edit) {
+    const c = S.configs.icebreaker;
+    const capA = Number(c.groupASize) || 0;
+    const capB = Number(c.groupBSize) || 0;
+    const inGroups = S.groups.A.length + S.groups.B.length;
+    const others = S.participants.filter((p) => !p.group && !p.spoke.icebreaker && p.availability === 'present' && !p.listening);
+    const short = inGroups < capA + capB;
+    if (!short && !others.length) return '';
+    let h = '<div class="note note-warn" style="margin:0.8rem 0">';
+    if (short) h += `<b>Backup plan:</b> only ${speakers.length} ${speakers.length === 1 ? 'person' : 'people'} spoke in Icebreakers, so the groups have ${S.groups.A.length} + ${S.groups.B.length} instead of ${capA} + ${capB} (split in the same ratio).`;
+    if (edit && others.length && short) h += ` You can add people who didn’t speak so more people can nominate.<div class="row" style="margin-top:0.5rem">${btn('groups_fill', `➕ Fill the groups with people who didn’t speak (${Math.min(others.length, capA + capB - inGroups)})`, 'btn-sm btn-primary')}${btn('tab', '✎ Change group sizes', 'btn-sm btn-ghost', { tab: 'setup' })}</div>`;
+    else if (short && !others.length) h += ' Everyone else is in a group, listening, or away.';
+    h += '</div>';
+    if (edit && others.length) {
+      h += `<p style="margin-bottom:0.3rem"><b>Didn’t speak in Icebreakers</b> <small class="muted">(add only if you need more nominators)</small></p><ul class="list">${others.map((m) => `<li><span class="name">${esc(m.name)}</span>${btn('groups_set', '+ A', 'btn-xs btn-ghost', { participantId: m.id, group: 'A' }) + btn('groups_set', '+ B', 'btn-xs btn-ghost', { participantId: m.id, group: 'B' })}</li>`).join('')}</ul>`;
+    }
+    return h;
+  }
+
+  // Preview of how the groups would split if Icebreakers ended now (same logic as the server).
+  function groupSplit(n) {
+    const c = S.configs.icebreaker;
+    const capA = Number(c.groupASize) || 0;
+    const capB = Number(c.groupBSize) || 0;
+    if (n >= capA + capB) return [capA, capB];
+    let a = Math.min(capA, Math.max(n ? 1 : 0, Math.round((n * capA) / ((capA + capB) || 1))));
+    let b = Math.min(capB, n - a);
+    if (b === 0 && n >= 2 && capB > 0) { a -= 1; b = 1; }
+    return [a, b];
+  }
   function renderGroups() {
     const ib = S.activityStatus.icebreaker;
     const speakers = S.participants.filter((p) => p.spoke.icebreaker);
@@ -852,9 +893,10 @@
     const edit = isHost && !S.groupsConfirmed;
     const member = (m, g) => `<li><span class="name">${esc(m.name)}</span>${edit ? btn('groups_set', g === 'A' ? 'Move to B' : 'Move to A', 'btn-xs btn-ghost', { participantId: m.id, group: g === 'A' ? 'B' : 'A' }) + btn('groups_set', '✕', 'btn-xs btn-ghost icon-btn', { participantId: m.id, group: null }, `aria-label="Remove ${esc(m.name)} from group"`) : ''}</li>`;
     SS.patch($('tab-groups'), `<div class="card"><div class="sec-h"><h2>👥 Nominator groups</h2>${S.groupsConfirmed ? '<span class="pill pill-ok">🔒 Confirmed</span>' : '<span class="pill pill-warn">Draft: please review</span>'}</div>
-      <p class="muted" style="margin-top:0">Drawn at random from the ${speakers.length} people who actually spoke in Icebreakers.${isHost ? '' : ' Only the host can change groups.'}</p>
+      <p class="muted" style="margin-top:0">Drawn at random from the ${speakers.length} people who spoke in Icebreakers.${isHost ? '' : ' Only the host can change groups.'}</p>
       <div class="groups"><div class="group-box"><h3>Group A <span class="pill pill-a">${S.groups.A.length}</span></h3><small class="muted">nominates for Story Chain</small><ul class="list">${S.groups.A.map((m) => member(m, 'A')).join('') || '<li class="empty">Empty</li>'}</ul></div>
       <div class="group-box"><h3>Group B <span class="pill pill-b">${S.groups.B.length}</span></h3><small class="muted">nominates for the 60-Second Challenge</small><ul class="list">${S.groups.B.map((m) => member(m, 'B')).join('') || '<li class="empty">Empty</li>'}</ul></div></div>
+      ${groupsBackupHtml(speakers, edit)}
       ${un.length ? `<p style="margin-bottom:0.3rem"><b>Spoke but not in a group:</b></p><ul class="list">${un.map((m) => `<li><span class="name">${esc(m.name)}</span>${edit ? btn('groups_set', '+ A', 'btn-xs btn-ghost', { participantId: m.id, group: 'A' }) + btn('groups_set', '+ B', 'btn-xs btn-ghost', { participantId: m.id, group: 'B' }) : ''}</li>`).join('')}</ul>` : ''}
       ${isHost ? `<div class="row" style="margin-top:1rem">${S.groupsConfirmed ? btn('groups_unconfirm', '🔓 Unlock to edit', 'btn-sm btn-ghost', null, 'data-confirm="Unlock the groups?" data-confirm-body="Groups are meant to stay fixed. Any change is recorded in the log."') : `${btn('groups_shuffle', '🔀 Reshuffle', 'btn-sm btn-ghost')}${btn('groups_confirm', '✓ Confirm groups', 'btn-done')}`}</div>` : ''}</div>`);
   }

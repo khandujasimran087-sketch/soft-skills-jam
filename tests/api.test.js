@@ -247,8 +247,9 @@ async function test(name, fn) {
     assert.equal(hs.groups.A.length, 10);
     assert.equal(hs.groups.B.length, 5);
     assert.equal(hs.groupsConfirmed, false);
-    // non-speaker cannot be placed into a group
-    assert.equal((await act(host, 'groups_set', { participantId: pid(names[21]), group: 'A' })).status, 409);
+    // Backup plan: the host may add a non-speaker to a group (and take them out again)
+    assert.equal((await act(host, 'groups_set', { participantId: pid(names[21]), group: 'A' })).status, 200);
+    assert.equal((await act(host, 'groups_set', { participantId: pid(names[21]), group: null })).status, 200);
     assert.equal((await act(host, 'groups_confirm')).status, 200);
     hs = await state(host);
     assert.equal(hs.groupsConfirmed, true);

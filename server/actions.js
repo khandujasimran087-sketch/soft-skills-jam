@@ -64,6 +64,7 @@ const PERMISSIONS = {
   cohost_permissions: HOST,
   groups_shuffle: HOST,
   groups_set: HOST,
+  groups_fill: HOST,
   groups_confirm: HOST,
   groups_unconfirm: HOST,
   topic_save: HOST,
@@ -1031,12 +1032,48 @@ H.groups_shuffle = (ctx, actor) => {
 H.groups_set = (ctx, actor, p) => {
   const person = requireParticipant(ctx, p.participantId);
   const g = p.group === 'A' || p.group === 'B' ? p.group : null;
-  if (g && !ctx.turns.some((t) => t.participant_id === person.id && t.activity === 'icebreaker' && t.status === 'done')) {
-    throw new ApiError(409, `${person.name} didn’t speak in Icebreakers, so they can’t be a nominator.`);
-  }
+  // Backup plan: people who didn't speak in Icebreakers can be added too (the host's call).
+  if (g && person.availability !== 'present') throw new ApiError(409, `${person.name} isn’t marked as here.`);
+  if (g && person.listening) throw new ApiError(409, `${person.name} is listening today, so they can’t nominate.`);
   ctx.db.prepare('UPDATE participants SET grp = ? WHERE id = ?').run(g, person.id);
   if (ctx.s.groups_confirmed) audit(ctx, actor, 'groups_changed', `${person.name} → ${g ? `Group ${g}` : 'no group'}`);
   return { message: `${person.name} → ${g ? `Group ${g}` : 'no group'}.` };
+};
+
+// Backup plan for too few Icebreaker speakers: top the groups up with people who are here
+// but aren't in a group yet (mostly people who didn't speak), keeping the A:B ratio of the sizes.
+H.groups_fill = (ctx, actor) => {
+  if (ctx.acts.icebreaker.status !== 'done') throw new ApiError(409, 'End Icebreakers first.');
+  if (ctx.s.groups_confirmed) throw new ApiError(409, 'Unlock the groups first.');
+  const cfg = ctx.acts.icebreaker.config;
+  const capA = Number(cfg.groupASize) || 0;
+  const capB = Number(cfg.groupBSize) || 0;
+  const inA = ctx.ps.filter((x) => x.grp === 'A').length;
+  const inB = ctx.ps.filter((x) => x.grp === 'B').length;
+  const pool = shuffle(ctx.ps.filter((x) => !x.grp && x.availability === 'present' && !x.listening));
+  if (!pool.length) throw new ApiError(409, 'Everyone who is here is already in a group.');
+  const total = Math.min(capA + capB, inA + inB + pool.length);
+  if (total <= inA + inB) throw new ApiError(409, `The groups are already full (${capA} + ${capB}). Change the sizes in Settings to add more.`);
+  let wantA = Math.min(capA, Math.round((total * capA) / ((capA + capB) || 1)));
+  let wantB = Math.min(capB, total - wantA);
+  if (wantB === 0 && total >= 2 && capB > 0) { wantA -= 1; wantB = 1; }
+  wantA = Math.max(wantA, inA);
+  wantB = Math.max(wantB, inB);
+  const set = ctx.db.prepare('UPDATE participants SET grp = ? WHERE id = ?');
+  const added = { A: [], B: [] };
+  let a = inA;
+  let b = inB;
+  for (const x of pool) {
+    const g = a < wantA ? 'A' : b < wantB ? 'B' : null;
+    if (!g) break;
+    set.run(g, x.id);
+    added[g].push(x.name);
+    if (g === 'A') a += 1; else b += 1;
+  }
+  const n = added.A.length + added.B.length;
+  if (!n) throw new ApiError(409, 'Nobody could be added.');
+  audit(ctx, actor, 'groups_fill', `A +${added.A.join(', ') || '—'} | B +${added.B.join(', ') || '—'}`);
+  return { message: `Added ${n}: ${added.A.length} to Group A, ${added.B.length} to Group B.` };
 };
 
 H.groups_confirm = (ctx, actor) => {

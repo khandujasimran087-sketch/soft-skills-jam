@@ -325,6 +325,47 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     assert.match(String((await state(P[names[18]].token)).wrap.passed), /Kid 19/);
   });
 
+  await test('Backup plan: few volunteers → groups split 2:1, host can fill them with non-speakers', async () => {
+    const r = await req('POST', '/api/sessions', { title: 'Small group' });
+    CODE = r.body.code;
+    host = r.body.hostToken;
+    const few = Array.from({ length: 9 }, (_, i) => `Small ${i + 1}`);
+    for (const n of few) {
+      const j = await req('POST', `/api/s/${CODE}/join`, { name: n });
+      P[n] = { token: j.body.token, id: j.body.participantId };
+    }
+    cohost = (await act(host, 'cohost_create', { name: 'Co' })).body.cohostToken;
+    await act(cohost, 'advance');
+    for (const n of few.slice(0, 4)) await speak(n);
+    assert.equal((await act(cohost, 'end_activity', { force: true })).status, 200);
+    let hs = await state(host);
+    assert.equal(hs.groups.A.length, 3, '4 speakers → 3 in A');
+    assert.equal(hs.groups.B.length, 1, '… and 1 in B');
+    assert.equal((await act(cohost, 'groups_fill')).status, 403, 'only the host changes groups');
+    assert.equal((await act(host, 'set_listening', { participantId: pid(few[8]), listening: true })).status, 200);
+    assert.equal((await act(host, 'groups_set', { participantId: pid(few[8]), group: 'A' })).status, 409, 'listening people can’t nominate');
+    const f = await act(host, 'groups_fill');
+    assert.equal(f.status, 200, JSON.stringify(f.body));
+    hs = await state(host);
+    // 4 speakers + 4 available non-speakers = 8, split 10:5 → 5 + 3
+    assert.equal(hs.groups.A.length, 5);
+    assert.equal(hs.groups.B.length, 3);
+    assert.ok(![...hs.groups.A, ...hs.groups.B].some((m) => m.id === pid(few[8])));
+    assert.equal((await act(host, 'groups_fill')).status, 409, 'nobody left to add');
+    assert.equal((await act(host, 'groups_confirm')).status, 200);
+    await act(host, 'winners_submit', { entries: [{ participantId: pid(few[0]) }] });
+    await act(cohost, 'winners_present');
+    await act(cohost, 'advance');
+    // A non-speaker added to Group A can nominate in Story Chain.
+    const nomA = hs.groups.A.map((m) => m.id).find((id) => !few.slice(0, 4).map(pid).includes(id));
+    const tok = Object.values(P).find((x) => x.id === nomA).token;
+    const target = few.slice(4, 8).map(pid).find((id) => id !== nomA);
+    const n = await act(tok, 'nominate', { nomineeId: target });
+    assert.equal(n.status, 200, JSON.stringify(n.body));
+    // Nobody nominating? Staff can still pick at random.
+    assert.equal((await act(cohost, 'random_pick', { pool: 'everyone' })).status, 200);
+  });
+
   await stopServer();
   const failed = results.filter((r) => !r[0]);
   console.log(`\n${results.length - failed.length}/${results.length} hosting tests passed`);
