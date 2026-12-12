@@ -80,7 +80,7 @@
         ? `<div class="pr-speaker ${dual ? 'with-dual' : ''}">${dual ? '' : showTimer ? timerHtml() : ''}<div><div class="label js-splabel">${speakerLabel()}</div><div class="who">${esc(cur.name)}</div></div>${dual ? dualTimersHtml() : ''}</div>`
         : S.queue.length
           ? `<div class="pr-speaker">${showTimer ? timerHtml() : ''}<div><div class="label">Up next</div><div class="who" style="font-size:3em;opacity:0.85">${esc(S.queue[0].name)}</div></div></div>`
-          : `<div class="pr-speaker">${showTimer ? timerHtml() : ''}<div><div class="label">${a.status === 'done' ? 'Round complete' : 'Waiting for the next speaker'}</div><div class="who" style="font-size:2.6em;opacity:0.7">${a.status === 'done' ? '✨ Great job, everyone' : a.nominatingGroup && a.nominationsOpen ? `Group ${a.nominatingGroup}, send your nominations!` : act === 'icebreaker' ? 'Tap “I’ll go!” to volunteer 🙋' : 'Get ready…'}</div></div></div>`;
+          : `<div class="pr-speaker">${showTimer ? timerHtml() : ''}<div><div class="label">${a.status === 'done' ? 'Round complete' : 'Waiting for the next speaker'}</div><div class="who" style="font-size:2.6em;opacity:0.7">${a.status === 'done' ? '✨ Great job, everyone' : a.nominatingGroup && a.nominationsOpen ? `Group ${a.nominatingGroup}, send your nominations!` : act === 'icebreaker' ? (S.slots && S.slots.full ? `All ${S.slots.target} spots are filled ✅` : 'Tap “I’ll go!” to volunteer 🙋') : 'Get ready…'}</div></div></div>`;
       // Tips: in the right column for the Challenge (its left side holds the big timer), otherwise under the speaker.
       const tipsRight = act === 'challenge';
       const queue = S.queue.filter((q) => !cur || q.participantId !== cur.participantId);

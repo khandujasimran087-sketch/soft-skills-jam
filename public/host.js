@@ -797,6 +797,7 @@
       const v = S.volunteers;
       return `<div class="card ${v.length ? 'req-card' : 'req-card quiet'}"><div class="sec-h"><h2>🙋 Volunteers ${v.length ? `<span class="count">${v.length}</span>` : ''}</h2>${active && v.some((x) => x.eligible.ok) ? btn('random_pick', '🎲 Random', 'btn-xs btn-purple', { pool: 'volunteers' }) : ''}</div>
         ${v.length ? `<ul class="list">${v.map((x, i) => `<li><span class="name"><span class="muted">${i + 1}.</span> ${esc(x.name)}${i && Math.abs(x.createdAt - v[i - 1].createdAt) <= TIE_MS ? ' <span class="pill">same time</span>' : ''}${x.eligible.ok ? '' : `<br><small class="muted">${esc(x.eligible.reason)}</small>`}</span>${btn('accept_volunteer', 'Accept', 'btn-xs btn-done', { id: x.id }, x.eligible.ok && active ? '' : 'disabled')}${btn('decline_volunteer', '✕', 'btn-xs btn-ghost icon-btn', { id: x.id }, `aria-label="Clear ${esc(x.name)}"`)}</li>`).join('')}</ul>` : '<p class="empty">No volunteers yet. Students tap “I’ll go!” on their device.</p>'}
+        ${S.slots ? `<p class="muted-note"><b>${Math.min(S.slots.taken, S.slots.target)} of ${S.slots.target} spots taken</b> (spoke, in the queue, or waiting here).${S.slots.full ? ' “I’ll go!” is now hidden on phones.' : ''}</p>` : ''}
         <p class="muted-note">First come, first served: accept from the top. Only <b>Done</b> counts as speaking.</p></div>`;
     }
     if (a.nominatingGroup) {

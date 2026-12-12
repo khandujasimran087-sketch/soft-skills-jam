@@ -404,8 +404,22 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     assert.equal((await act(cohost, 'queue_fill', { participantIds: fresh })).status, 200);
     cs = await state(cohost);
     assert.deepEqual(cs.queue.slice(3).map((q) => q.participantId), fresh);
+    // All 15 spots taken (10 spoke + 5 queued): "I'll go!" is gone and volunteering is refused.
+    const outsider = kids.find((n) => !spoke.has(pid(n)) && !cs.queue.some((q) => q.participantId === pid(n)));
+    let me = await state(P[outsider].token);
+    assert.equal(me.me.canVolunteer.full, true, 'phones hide “I’ll go!” once 15 spots are taken');
+    assert.equal(me.slots.full, true);
+    assert.equal((await act(P[outsider].token, 'volunteer')).status, 409);
+    // Someone passes → a spot opens again → the button comes back.
+    await act(cohost, 'next_speaker');
+    await act(cohost, 'mark_skip');
+    me = await state(P[outsider].token);
+    assert.equal(me.me.canVolunteer.ok, true, 'a pass frees a spot');
+    assert.equal((await act(P[outsider].token, 'volunteer')).status, 200);
+    assert.equal((await state(P[kids[21] === outsider ? kids[20] : kids[21]].token)).me.canVolunteer.full, true, 'the volunteer list counts towards the 15');
+    await act(cohost, 'accept_volunteer', { id: (await state(cohost)).volunteers[0].id });
     // Run those 5 turns: 15 spoke, groups are the full 10 + 5.
-    for (let i = 0; i < 5; i++) { await act(cohost, 'next_speaker'); await act(cohost, 'mark_done'); }
+    for (let i = 0; i < 5; i++) { assert.equal((await act(cohost, 'next_speaker')).status, 200); await act(cohost, 'mark_done'); }
     assert.equal((await state(cohost)).progress.done, 15);
     assert.equal((await act(cohost, 'end_activity')).status, 200);
     cs = await state(cohost);

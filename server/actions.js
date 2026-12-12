@@ -337,6 +337,8 @@ H.volunteer = (ctx, actor) => {
   if (!el.ok) throw new ApiError(409, el.code === 'queued' ? 'You’re already in the speaking queue!' : `You can’t volunteer right now: ${lowerFirst(el.reason)}.`);
   const existing = ctx.vols.find((v) => v.activity === act && v.participant_id === actor.pid);
   if (existing && existing.status === 'pending') return { message: 'You’re on the volunteer list!' };
+  const slots = L.icebreakerSlots(ctx);
+  if (slots.full) throw new ApiError(409, `All ${slots.target} spots for Icebreakers are filled. You’ll get a chance in a later activity!`);
   if (existing) ctx.db.prepare("UPDATE volunteers SET status = 'pending', created_at = ? WHERE id = ?").run(now(), existing.id);
   else ctx.db.prepare("INSERT INTO volunteers (session_id, activity, participant_id, status, created_at) VALUES (?, ?, ?, 'pending', ?)").run(ctx.s.id, act, actor.pid, now());
   return { message: 'You’re on the volunteer list!' };

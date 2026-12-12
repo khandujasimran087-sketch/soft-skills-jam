@@ -179,6 +179,18 @@ function progress(ctx, act) {
   return out;
 }
 
+// Icebreaker spots: everyone who spoke, is up now, is in the queue, or is waiting on the volunteer list.
+// Once all planned spots are taken, "I'll go!" disappears from phones.
+function icebreakerSlots(ctx) {
+  const a = ctx.acts.icebreaker;
+  const target = a ? Number(a.config.target) || 0 : 0;
+  const ids = new Set();
+  for (const t of ctx.turns) if (t.activity === 'icebreaker' && ['done', 'current', 'queued'].includes(t.status)) ids.add(t.participant_id);
+  for (const v of ctx.vols) if (v.activity === 'icebreaker' && v.status === 'pending' && eligibility(ctx, v.participant_id, 'icebreaker').ok) ids.add(v.participant_id);
+  const taken = ids.size;
+  return { target, taken, full: target > 0 && taken >= target };
+}
+
 // ---- Story Chain stages -----------------------------------------------------
 // Based on the PLANNED number of storytellers. With 10: 1-3 build, 4-6 twist,
 // 7 heads towards the ending, 8-10 conclude. Other numbers scale the same way.
@@ -368,6 +380,7 @@ function publicView(ctx) {
       .filter((n) => n.activity === act && n.status === 'approved')
       .map((n) => nameOf(n.nominee_id)),
     progress: a ? progress(ctx, act) : null,
+    slots: act === 'icebreaker' ? icebreakerSlots(ctx) : null,
     groups: groupsView(ctx, false),
     flash,
     story: act === 'story' ? storyStage(ctx) : null,
@@ -543,7 +556,8 @@ function participantView(ctx, pid) {
     if (ctx.s.status !== 'live') reason = 'This session has ended';
     else if (ctx.acts[act].status !== 'active') reason = 'Icebreakers have finished';
     else if (!el.ok) reason = el.reason;
-    me.canVolunteer = { ok: !reason && me.volunteer !== 'pending', reason };
+    else if (me.volunteer !== 'pending' && icebreakerSlots(ctx).full) reason = 'full';
+    me.canVolunteer = { ok: !reason && me.volunteer !== 'pending', reason, full: reason === 'full' };
   }
   // Nominating (Story Chain: Group A, 60-Second Challenge: Group B).
   if (NOMINATION_GROUP[act]) {
@@ -573,6 +587,7 @@ module.exports = {
   load,
   spokenActs,
   liveTurn,
+  icebreakerSlots,
   liveNomination,
   eligibility,
   eligibleList,

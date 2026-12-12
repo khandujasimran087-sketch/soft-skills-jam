@@ -172,6 +172,8 @@
         h += `<div class="card center"><div class="big" style="font-family:var(--display);font-size:1.3rem">🙋 You’re on the volunteer list!</div><p class="muted">The host will pick from the list. You’ll see it here when you’re up.</p><button class="btn btn-sm btn-ghost" data-a="withdraw_volunteer">Take me off the list</button></div>`;
       } else if (me.canVolunteer.ok) {
         h += `<div class="card center"><p style="margin-top:0">Want to answer this one?</p><button class="btn btn-primary btn-lg btn-block" data-a="volunteer">🙋 I’ll go!</button></div>`;
+      } else if (me.canVolunteer.full) {
+        h += `<div class="card center"><div class="big" style="font-family:var(--display);font-size:1.15rem">✅ All Icebreaker spots are filled</div><p class="muted" style="margin-bottom:0">Thanks for being keen! You’ll get a chance in a later activity.</p></div>`;
       } else if (me.canVolunteer.reason && !(t && ['queued', 'current'].includes(t.status)) && !spokeHere) {
         h += `<div class="card"><p class="muted" style="margin:0">${esc(me.canVolunteer.reason)}</p></div>`;
       }
