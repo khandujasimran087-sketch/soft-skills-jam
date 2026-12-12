@@ -672,7 +672,13 @@
     if (act === 'final') {
       if (p && p.allOffered) return { ico: '🏁', lbl: head, msg: 'Everyone who hadn’t spoken has had a chance. End the Final Round.', hint: 'Then the winners, then the wrap-up.', btns: endBtn, steps: aSteps };
       const ns = notOfferedNames();
-      return { ico: '🎤', lbl: head, msg: `${ns.length === 1 ? '1 person hasn’t' : `These ${ns.length} people haven’t`} spoken yet: ${nameList(ns)}. Put ${ns.length === 1 ? 'them' : 'them all'} in the queue for Round 4.`, hint: `One press adds all of them in random order.${S.participants.some((x) => x.listening) ? ' People marked 👂 listening today are left out.' : ''}${S.participants.some((x) => x.availability !== 'present') ? ' People marked absent are left out too. Mark them “Here” if they’re back.' : ''}`, btns: big('queue_all_eligible', `🔀 Put all ${ns.length} in the queue`, { order: 'random' }), steps: tSteps('pick') };
+      // Two kinds of people: those who passed earlier, and those who were never picked, nominated or volunteered.
+      const passedEarlier = ns.filter((n) => { const x = S.participants.find((y) => y.name === n); return x && Object.keys(x.skipped || {}).length; });
+      const notYet = ns.filter((n) => !passedEarlier.includes(n));
+      const parts = [];
+      if (passedEarlier.length) parts.push(`${passedEarlier.length} passed earlier (${nameList(passedEarlier)})`);
+      if (notYet.length) parts.push(`${notYet.length} ${notYet.length === 1 ? 'wasn’t' : 'weren’t'} picked, nominated or volunteered yet (${nameList(notYet)})`);
+      return { ico: '🎤', lbl: head, msg: `${ns.length === 1 ? '1 person hasn’t' : `${ns.length} people haven’t`} spoken yet. Put ${ns.length === 1 ? 'them' : 'them all'} in the queue for Round 4.`, hint: `This includes both: ${parts.join(', and ')}. One press adds everyone in random order.${S.participants.some((x) => x.listening) ? ' People marked 👂 listening today are left out.' : ''}${S.participants.some((x) => x.availability !== 'present') ? ' People marked absent are left out too. Mark them “Here” if they’re back.' : ''}`, btns: big('queue_all_eligible', `🔀 Put all ${ns.length} in the queue${passedEarlier.length ? ` (incl. ${passedEarlier.length} who passed)` : ''}`, { order: 'random' }), steps: tSteps('pick') };
     }
     return { ico: '👋', msg: 'Ready.', hint: '', btns: '' };
   }

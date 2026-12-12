@@ -300,6 +300,8 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     await act(cohost, 'winners_present');
     await act(cohost, 'advance', { force: true });
     assert.equal((await state(null)).currentActivity, 'final');
+    // Round 4: "Put all in the queue" includes people who passed earlier.
+    assert.ok((await state(cohost)).eligible.some((x) => x.id === pid(names[18])), 'someone who passed earlier is offered Round 4');
     await act(host, 'queue_add', { participantId: pid(names[28]) });
     await act(cohost, 'next_speaker');
     assert.equal((await state(null)).activity.prompt !== null, true, 'Final Round question revealed with the turn');
@@ -416,7 +418,9 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     me = await state(P[outsider].token);
     assert.equal(me.me.canVolunteer.ok, true, 'a pass frees a spot');
     assert.equal((await act(P[outsider].token, 'volunteer')).status, 200);
-    assert.equal((await state(P[kids[21] === outsider ? kids[20] : kids[21]].token)).me.canVolunteer.full, true, 'the volunteer list counts towards the 15');
+    const cs2 = await state(cohost);
+    const other = kids.find((n) => n !== outsider && !spoke.has(pid(n)) && !cs2.queue.some((q) => q.participantId === pid(n)) && !(cs2.current && cs2.current.participantId === pid(n)));
+    assert.equal((await state(P[other].token)).me.canVolunteer.full, true, 'the volunteer list counts towards the 15');
     await act(cohost, 'accept_volunteer', { id: (await state(cohost)).volunteers[0].id });
     // Run those 5 turns: 15 spoke, groups are the full 10 + 5.
     for (let i = 0; i < 5; i++) { assert.equal((await act(cohost, 'next_speaker')).status, 200); await act(cohost, 'mark_done'); }
