@@ -183,9 +183,9 @@ function csvCell(v) {
 
 function exportCsv(ctx) {
   const scores = new Map(db.prepare('SELECT * FROM scores WHERE session_id = ?').all(ctx.s.id).map((r) => [r.participant_id, r]));
-  const winners = new Set(db.prepare('SELECT participant_id FROM winners WHERE session_id = ?').all(ctx.s.id).map((r) => r.participant_id));
+  const winners = db.prepare('SELECT participant_id, activity, name FROM winners WHERE session_id = ?').all(ctx.s.id);
   const acts = ['icebreaker', 'story', 'challenge', 'final'];
-  const head = ['Name', 'Joined during', 'Availability', 'Nominator group', 'Volunteered (Icebreakers)', ...acts.map((a) => `Spoke: ${L.title(a)}`), ...acts.map((a) => `Skipped: ${L.title(a)}`), 'Times nominated', 'Nominations made', 'Total turns completed', 'Scores', 'Judge notes', 'Winner'];
+  const head = ['Name', 'Joined during', 'Availability', 'Nominator group', 'Volunteered (Icebreakers)', ...acts.map((a) => `Spoke: ${L.title(a)}`), ...acts.map((a) => `Skipped: ${L.title(a)}`), 'Times nominated', 'Nominations made', 'Total turns completed', 'Scores', 'Judge notes', 'Won'];
   const rows = [head];
   for (const p of ctx.everyone) {
     const t = ctx.turns.filter((x) => x.participant_id === p.id);
@@ -203,9 +203,11 @@ function exportCsv(ctx) {
       t.filter((x) => x.status === 'done').length,
       sc ? Object.entries(L.parseJson(sc.scores, {})).map(([k, v]) => `${k}: ${v}`).join('; ') : '',
       sc ? sc.notes || '' : '',
-      winners.has(p.id) ? 'yes' : '',
+      winners.filter((w) => w.participant_id === p.id).map((w) => L.title(w.activity)).join('; '),
     ]);
   }
+  // Winners the host typed by hand who never joined the site.
+  for (const w of winners.filter((x) => !x.participant_id)) rows.push([w.name, ...Array(head.length - 2).fill(''), L.title(w.activity)]);
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
 

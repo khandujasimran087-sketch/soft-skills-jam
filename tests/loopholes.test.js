@@ -61,6 +61,7 @@ async function test(name, fn) {
 
   await test('Host can remove a fake participant; they vanish from lists, lose access, history kept in export', async () => {
     const troll = (await join('Trolly')).body;
+    await act(H, 'update_config', { activity: 'icebreaker', config: { prompts: ['One?', 'Two?', 'Three?'], perPromptTargets: [5, 5, 5] } });
     await act(H, 'advance');
     await act(troll.token, 'volunteer');
     const r = await act(H, 'remove_participant', { participantId: troll.participantId });

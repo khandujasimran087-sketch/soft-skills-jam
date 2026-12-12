@@ -51,7 +51,7 @@
 
 /* Run tab */
 .run { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.1rem; align-items: start; }
-@media (max-width: 980px) { .run { grid-template-columns: 1fr; } }
+@media (max-width: 980px) { .run { grid-template-columns: minmax(0, 1fr); } }
 .sec-h { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0 0 0.6rem; }
 .sec-h h2 { margin: 0; font-size: 1.05rem; }
 .sec-h .kicker { text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.72rem; font-weight: 800; color: var(--ink2); }
@@ -102,3 +102,25 @@
 .alt-actions small { opacity: 0.7; font-size: 0.78rem; }
 .speaker .alt-actions .btn-ghost { color: #fff; border-color: rgba(255,255,255,0.3); }
 .speaker .alt-actions small { color: #fff; opacity: 0.75; }
+
+/* Two clocks, story part, winners form */
+.dash-clocks { display: flex; gap: 0.6rem; margin-top: 0.9rem; }
+.dash-clock { flex: 1; border: 2px solid rgba(255,255,255,0.22); border-radius: 12px; padding: 0.45rem 0.8rem; color: rgba(255,255,255,0.8); }
+.dash-clock span { display: block; font-weight: 800; font-size: 0.85rem; }
+.dash-clock b { font-family: var(--display); font-size: 1.9rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.dash-clock.on { background: var(--clock-speak); border-color: var(--clock-speak); color: #fff; }
+.dash-clock.on[data-clock="prep"] { background: var(--clock-prep); border-color: var(--clock-prep); }
+.dash-clock b.zero { color: var(--yellow); }
+.speaker.idle .dash-clock { border-color: var(--line); color: var(--ink2); }
+.story-step { margin-top: 0.7rem; }
+.story-step small { display: block; }
+.win-picks { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.8rem; }
+.win-picks .pchip { font-size: 0.95rem; min-height: 44px; padding: 0.35em 0.9em; overflow-wrap: anywhere; }
+.win-row { display: flex; gap: 0.4rem; margin-bottom: 0.5rem; }
+.win-row input { flex: 1; min-width: 0; font-size: 1rem; }
+.win-send { margin-top: 1rem; }
+.win-list { font-family: var(--display); font-size: 1.4rem; padding-left: 1.4em; margin: 0 0 0.8rem; overflow-wrap: anywhere; }
+@media (max-width: 400px) { .coach .row, .big-actions { max-width: 100%; } .coach .btn { white-space: normal; max-width: 100%; overflow-wrap: anywhere; } .big-actions .btn { white-space: normal; min-width: 0; padding-left: 0.6rem; padding-right: 0.6rem; } }
+.big-actions .btn:only-child { grid-column: 1 / -1; overflow-wrap: anywhere; }
+/* On a phone the name gets its own line and the buttons sit under it. */
+@media (max-width: 480px) { #tab-run .list li:has(.btn + .btn) { flex-wrap: wrap; } #tab-run .list li:has(.btn + .btn) .name { flex: 1 1 calc(100% - 3.5em); } }

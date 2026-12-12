@@ -28,6 +28,7 @@
   let linkCopied = sessionStorage.getItem(`ss:${code}:copied`) === '1';
   let meetReady = sessionStorage.getItem(`ss:${code}:meet`) === '1';
   const openRows = new Set();
+  const editing = new Set(); // activities whose submitted winners the host is changing
   let busy = false;
 
   function noAccess(title, text) {
@@ -149,6 +150,25 @@
     settings: (p) => settingsDialog(p.act),
     topics: () => topicsDialog(),
     cohost: () => cohostDialog(),
+    hostLink: async () => {
+      const link = `${location.origin}/host/${code}#k=${encodeURIComponent(tok)}`;
+      await ask({ title: 'Open your dashboard on another device', body: '<p>Send this link to yourself only. Anyone who has it gets full control of the session.</p>', ok: 'Copy link' }).then((f) => f && SS.copy(link));
+    },
+    winnerPick: (p) => {
+      const names = draft(p.act).filter((n) => n.trim());
+      const at = names.findIndex((n) => n.trim().toLowerCase() === p.name.toLowerCase());
+      if (at >= 0) names.splice(at, 1); else names.push(p.name);
+      setDraft(p.act, names);
+    },
+    winnerRow: (p) => setDraft(p.act, [...draft(p.act), '']),
+    winnerDrop: (p) => setDraft(p.act, draft(p.act).filter((_, i) => i !== p.i)),
+    winnersEdit: (p) => { editing.add(p.act); setDraft(p.act, S.activityStatus[p.act].winners); },
+    winnersCancel: (p) => { editing.delete(p.act); clearDraft(p.act); render(); },
+    winnersSend: async (p) => {
+      const names = draft(p.act).map((n) => n.trim()).filter(Boolean);
+      if (!names.length) return SS.toast('Add at least one winner first', 'err');
+      if (await run('winners_submit', { activity: p.act, names })) { editing.delete(p.act); clearDraft(p.act); render(); }
+    },
     judging: () => judgingDialog(),
     toggleTurns: () => { showAllTurns = !showAllTurns; renderRun(); },
     announce: async () => {
@@ -208,6 +228,25 @@
     },
   };
 
+  // ---- winners form --------------------------------------------------------------
+  // Unsent names are kept in this browser, so a refresh doesn't lose them.
+  const draftKey = (act) => `ss:${code}:winners:${act}`;
+  let draftGen = 0;
+  function draft(act) {
+    try { const d = JSON.parse(localStorage.getItem(draftKey(act))); if (Array.isArray(d) && d.length) return d; } catch { /* unreadable draft: start fresh */ }
+    return S.activityStatus[act].winners.length ? S.activityStatus[act].winners : [''];
+  }
+  const storeDraft = (act, names) => localStorage.setItem(draftKey(act), JSON.stringify(names));
+  const clearDraft = (act) => localStorage.removeItem(draftKey(act));
+  function setDraft(act, names) { storeDraft(act, names); draftGen++; render(); }
+  document.addEventListener('input', (e) => {
+    const { winnerAct: act, winnerI: i } = e.target.dataset;
+    if (!act) return;
+    const names = draft(act).slice();
+    names[Number(i)] = e.target.value;
+    storeDraft(act, names);
+  });
+
   async function download(fmt) {
     try {
       const r = await fetch(`/api/s/${code}/export?format=${fmt}`, { headers: { 'X-Token': tok } });
@@ -240,8 +279,8 @@
       const cats = [...new Set(S.topics.map((x) => x.category))];
       body += `<div class="field"><label>Topic categories for random picks</label>${cats.map((x) => `<label class="row" style="font-weight:600"><input type="checkbox" name="cat" value="${esc(x)}" ${c.categories.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>`;
     }
-    if (act === 'challenge') body += `<div class="field"><label>Prep time before speaking</label><select name="prepSeconds">${[0, 30, 60, 90, 120].map((x) => `<option value="${x}" ${Number(c.prepSeconds ?? 60) === x ? 'selected' : ''}>${x ? `${x} seconds` : 'No prep time'}</option>`).join('')}</select><small>The speaker sees their topic and plans. Then you ask if they’re ready and start the speaking timer.</small></div>`;
-    body += `<div class="field"><label>${act === 'challenge' ? 'Speaking time' : 'Timer length'} (seconds)</label><input type="number" name="timerSeconds" min="5" max="3600" value="${c.timerSeconds}"></div>`;
+    if (act !== 'story') body += `<div class="field"><label>Prep time (seconds)</label><input type="number" name="prepSeconds" min="0" max="600" value="${c.prepSeconds}"><small>0 turns prep time off. The speaking timer never starts by itself.</small></div>`;
+    body += `<div class="field"><label>${act === 'story' ? 'Time to think and speak' : 'Speaking time'} (seconds)</label><input type="number" name="timerSeconds" min="5" max="3600" value="${c.timerSeconds}"></div>`;
     const f = await ask({ title: `${t} settings`, body, ok: 'Save' });
     if (!f) return;
     const cfg = { target: Number(f.get('target')), timerSeconds: Number(f.get('timerSeconds')) };
@@ -255,7 +294,8 @@
     if (act === 'final') cfg.prompts = String(f.get('prompts')).split('\n').map((x) => x.trim()).filter(Boolean);
     if (act === 'story') cfg.prompt = f.get('prompt');
     if (act === 'story' || act === 'challenge') cfg.nominationLimit = Number(f.get('nominationLimit'));
-    if (act === 'challenge') { cfg.categories = f.getAll('cat'); cfg.prepSeconds = Number(f.get('prepSeconds')); }
+    if (act === 'challenge') cfg.categories = f.getAll('cat');
+    if (act !== 'story') cfg.prepSeconds = Number(f.get('prepSeconds'));
     run('update_config', { activity: act, config: cfg });
   }
 
@@ -315,7 +355,7 @@
     const c = S.cohost;
     const body = `${c.assigned ? `<p>Current co-host: <b>${esc(c.name)}</b> <span class="pill ${c.online ? 'pill-ok' : ''}">${c.online ? 'online' : 'offline'}</span></p>` : '<p class="muted">A co-host reviews nominations, runs the queue and timer, and marks turns, from their own device.</p>'}
       <div class="field"><label>${c.assigned ? 'Replace with a new co-host link' : 'Co-host name'}</label><input type="text" name="name" maxlength="40" placeholder="e.g. Priya (TA)" ${c.assigned ? '' : 'required'}></div>
-      <label class="row" style="font-weight:600"><input type="checkbox" id="canAdv" ${c.canAdvance ? 'checked' : ''} ${c.assigned ? '' : 'disabled'}> Co-host can end activities and move to the next one</label>
+      <label class="row" style="font-weight:600"><input type="checkbox" id="canAdv" ${c.canAdvance ? 'checked' : ''} ${c.assigned ? '' : 'disabled'}> Co-host can end activities and continue to the next one</label>
       ${c.assigned ? '<p style="margin-top:1rem"><button type="button" class="btn btn-sm btn-danger" id="revoke">Remove co-host access</button></p>' : ''}
       <p class="muted" style="font-size:0.85rem">The co-host can never change settings, groups, scores, or co-host access. A new link replaces the old one immediately.</p>`;
     const f = await ask({
@@ -403,6 +443,7 @@
     const more = [
       btn('copyJoin', '🔗 Copy participant link'),
       isHost ? btn('cohost', '🤝 Co-host…') : '',
+      isHost ? btn('hostLink', '📱 Open on another device…') : '',
       btn('announce', '📣 Message on screen…'),
       isHost ? btn('exportCsv', '⬇ Export results (CSV)') : '',
       isHost ? '<hr>' : '',
@@ -427,7 +468,8 @@
     let ctl = '';
     if (S.status === 'live' && canFlow()) {
       if (S.activity.status === 'active') ctl += btn('end_activity', `End ${esc(S.activity.title)}`, 'btn-sm btn-ghost');
-      if (next) ctl += btn('advance', `${cur === 'lobby' ? 'Start' : 'Next:'} ${esc(SS.ACT_TITLES[next])} →`, 'btn-sm btn-ghost');
+      // While an activity runs the only way forward is to end it, so the winners step can't be missed.
+      if (next && S.activity.status !== 'active') ctl += btn('advance', `${cur === 'lobby' ? 'Start' : 'Continue to'} ${esc(SS.ACT_TITLES[next])} →`, 'btn-sm btn-ghost', { from: cur });
     }
     SS.patch($('flow'), `${steps}<span class="grow"></span>${ctl}`);
   }
@@ -438,7 +480,7 @@
     const a = S.activity;
     const next = nextKey();
     const nextLabel = next ? SS.ACT_TITLES[next] : '';
-    const flowBtn = (label) => (canFlow() ? btn('advance', label, 'btn-primary') : '');
+    const flowBtn = (label) => (canFlow() ? btn('advance', label, 'btn-primary', { from: act }) : '');
     if (S.status !== 'live') return { ico: '🌙', msg: 'This session has ended.', hint: 'Participants see a “session closed” message. Export the results from the ⋯ More menu.', btns: isHost ? btn('exportCsv', '⬇ Export results', 'btn-primary') + btn('reopen_session', 'Reopen', 'btn-ghost') : '' };
     if (act === 'lobby') {
       const n = S.participants.length;
@@ -448,17 +490,14 @@
     }
     if (act === 'wrapup') return { ico: '🎉', msg: 'That’s a wrap! Great session.', hint: 'Export the results, then end the session when everyone has left.', btns: isHost ? btn('exportCsv', '⬇ Export results', 'btn-primary') + btn('end_session', 'End session', 'btn-ghost', null, 'data-confirm="End the session for everyone?"') : '' };
 
-    if (a.status === 'done') {
-      if (act === 'icebreaker' && !S.groupsConfirmed) return { ico: '👥', msg: 'Icebreakers done! Check the nominator groups and confirm them.', hint: 'Group A nominates for Story Chain, Group B for the 60-Second Challenge. Only people who actually spoke are in a group.', btns: btn('tab', 'Review groups →', 'btn-primary', { tab: 'groups' }) };
-      return { ico: '➡️', msg: `${a.title} is finished.`, hint: next ? `Move on to ${nextLabel} when you’re ready.` : '', btns: flowBtn(`Next: ${esc(nextLabel)} →`) };
-    }
+    if (a.status === 'done') return resultsCoach(act, next ? flowBtn(`Continue to ${esc(nextLabel)} →`) : '');
     const cur = S.current;
     if (cur) {
       if (act === 'challenge' && !cur.topic) return { ico: '🎲', msg: `Give ${cur.name} a topic.`, hint: 'Pick a random one or choose from the topic bank. Next comes prep time.', btns: btn('random_topic', '🎲 Random topic', 'btn-primary') + btn('topics', '📚 Choose…', 'btn-ghost') };
-      if (act === 'challenge') {
+      if (act !== 'story') {
         const tm = S.timer;
-        const prep = S.configs.challenge.prepSeconds ?? 60;
-        const startSpeak = btn('start_speaking', `▶ Ready! Start ${S.configs.challenge.timerSeconds}s`, 'btn-primary');
+        const prep = S.configs[act].prepSeconds;
+        const startSpeak = btn('start_speaking', `▶ Ready! Start ${S.configs[act].timerSeconds}s`, 'btn-primary');
         if (tm.phase === 'prep') {
           if (timerZero()) return { ico: '🙋', msg: `Prep time’s up. Ask ${cur.name}: “Are you ready?”`, hint: tm.speakerReady ? `${cur.name} tapped “I’m ready” on their phone. Start when you are.` : 'When they say yes, start the speaking timer. Need a little longer? Add 30 seconds.', btns: startSpeak + btn('timer', '+30s prep', 'btn-ghost', { op: 'add', seconds: 30 }) };
           return tm.speakerReady
@@ -466,10 +505,11 @@
             : { ico: '📝', msg: `${cur.name} is preparing.`, hint: 'They’re planning what to say. When prep ends you’ll ask if they’re ready. They can also tap “I’m ready” on their phone.', btns: startSpeak.replace('▶ Ready! Start', '▶ Start early:') + btn('timer', '+30s', 'btn-ghost', { op: 'add', seconds: 30 }) };
         }
         if (tm.state === 'idle') {
-          if (prep) return { ico: '📝', msg: `Give ${cur.name} ${prep} seconds to prepare.`, hint: 'Prep time helps them gather their thoughts. When it ends you’ll ask if they’re ready, then start the speaking timer.', btns: btn('start_prep', `⏳ Start ${prep}s prep`, 'btn-primary') + btn('start_prep', `${prep === 90 ? 60 : 90}s instead`, 'btn-ghost', { seconds: prep === 90 ? 60 : 90 }) + btn('start_speaking', 'No prep', 'btn-ghost') };
+          if (prep) return { ico: '📝', msg: `Give ${cur.name} ${prep} seconds to prepare.`, hint: 'Prep time helps them gather their thoughts. When it ends you’ll ask if they’re ready, then start the speaking timer.', btns: btn('start_prep', `⏳ Start ${prep}s prep`, 'btn-primary') + btn('start_speaking', 'Skip prep', 'btn-ghost') + btn('mark_skip', 'Skip (pass)', 'btn-ghost', { turnId: cur.turnId }) };
           return { ico: '🙋', msg: `Ask ${cur.name}: “Are you ready?”`, hint: 'When they say yes, start the speaking timer.', btns: startSpeak };
         }
       }
+      if (act === 'story' && S.timer.state === 'idle') return { ico: '📖', msg: `${cur.name} is speaker ${S.story.position}: ${S.story.title.toLowerCase()}.`, hint: `Their instruction is on the screen. The ${S.configs.story.timerSeconds} seconds cover thinking and speaking.`, btns: btn('timer', `▶ Start ${S.configs.story.timerSeconds}s`, 'btn-primary', { op: 'start' }) + btn('mark_skip', 'Skip (pass)', 'btn-ghost', { turnId: cur.turnId }) };
       const chatBtn = btn('mark_done', '✍️ Answered in chat', 'btn-ghost', { turnId: cur.turnId, mode: 'chat' }, 'title="They typed their answer in the Meet chat. Counts as taking part."');
       if (timerZero()) return { ico: '⏰', msg: `Time’s up! Did ${cur.name} speak?`, hint: 'Done counts as taking part, and so does an answer typed in the chat. Skip is a pass: it doesn’t count, and they stay eligible later.', btns: btn('mark_done', '✓ Done', 'btn-done', { turnId: cur.turnId }) + chatBtn + btn('mark_skip', 'Skip (pass)', 'btn-ghost', { turnId: cur.turnId }) + btn('timer', '+15s', 'btn-ghost', { op: 'add', seconds: 15 }) };
       return { ico: '🎙️', msg: `${cur.name} is speaking.`, hint: 'When they finish, press Done. Prefer typing? “Answered in chat” counts too. Skip is a pass: no pressure, they stay eligible.', btns: btn('mark_done', '✓ Done', 'btn-done', { turnId: cur.turnId }) + chatBtn + btn('mark_skip', 'Skip (pass)', 'btn-ghost', { turnId: cur.turnId }) };
@@ -477,7 +517,7 @@
     const p = S.progress;
     const reached = p && p.target && p.done >= p.target && act !== 'final';
     if (reached) {
-      return { ico: '🎯', msg: `Target reached: ${p.done} of ${p.target} spoke.`, hint: act === 'icebreaker' ? 'Ending Icebreakers shows a celebration and creates the nominator groups.' : 'End this activity when you’re ready, or keep going.', btns: canFlow() ? btn('end_activity', `End ${esc(a.title)}`, 'btn-primary') : '' };
+      return { ico: '🎯', msg: `Target reached: ${p.done} of ${p.target} spoke.`, hint: act === 'icebreaker' ? 'Ending Icebreakers starts the winners countdown and creates the nominator groups.' : 'End this activity when you’re ready, or keep going.', btns: canFlow() ? btn('end_activity', `End ${esc(a.title)}`, 'btn-primary') : '' };
     }
     if (S.queue.length) return { ico: '▶️', msg: `Call ${S.queue[0].name} up next.`, hint: `${S.queue.length} in the queue.`, btns: btn('next_speaker', `▶ Call ${esc(S.queue[0].name)}`, 'btn-primary') };
     if (act === 'icebreaker') {
@@ -498,10 +538,32 @@
       return { ico: '⏳', msg: `Waiting for Group ${g} to nominate speakers…`, hint: `Invite Group ${g} to check their devices. You can also add someone directly in the Line-up.`, btns: '' };
     }
     if (act === 'final') {
-      if (p && p.allOffered) return { ico: '🏁', msg: 'Everyone who hadn’t spoken has had a chance.', hint: 'Wrap up when you’re ready.', btns: flowBtn('Wrap up →') };
+      if (p && p.allOffered) return { ico: '🏁', msg: 'Everyone who hadn’t spoken has had a chance.', hint: 'End the round to start the winners countdown.', btns: canFlow() ? btn('end_activity', 'End Final Round', 'btn-primary') : '' };
       return { ico: '🎤', msg: `${p ? p.notOffered : ''} people haven’t spoken yet. Give them the mic.`, hint: `Queue everyone in random order, or add people one by one.${S.participants.some((x) => x.listening) ? ' People marked 👂 listening today are left out.' : ''}`, btns: btn('queue_all_eligible', '🔀 Queue everyone (random order)', 'btn-primary', { order: 'random' }) };
     }
     return { ico: '👋', msg: 'Ready.', hint: '', btns: '' };
+  }
+
+  function resultsCoach(act, continueBtn) {
+    const r = S.activityStatus[act];
+    const title = SS.ACT_TITLES[act];
+    const names = r.winners.join(', ');
+    const counting = r.intermissionEndsAt > SS.clock.now();
+    const skip = counting ? btn('intermission_end', 'Skip countdown', 'btn-ghost') : '';
+    if (r.results === 'awaiting') {
+      return isHost
+        ? { ico: '🏆', msg: `${title} ended. Enter the winners below.`, hint: 'Nothing shows on the Presentation Screen until the co-host presents them.', btns: skip }
+        : { ico: '⏳', msg: 'Activity ended, awaiting winners.', hint: 'The host is choosing. You’ll get a button here as soon as the list arrives.', btns: skip };
+    }
+    if (r.results === 'submitted') {
+      const present = (cls) => btn('winners_present', '🏆 Present winners', cls, { activity: act, rev: r.resultsRev });
+      if (!isHost) return { ico: '🏆', msg: 'Winner list received, ready to announce.', hint: names, btns: present('btn-primary') };
+      return S.cohost.assigned
+        ? { ico: '✅', msg: `Winners sent to ${S.cohost.name}.`, hint: `${names}. ${S.cohost.name} presents them from the co-host view${S.cohost.online ? '' : ', but is offline right now'}.`, btns: present('btn-ghost').replace('🏆 Present winners', 'Present them myself') }
+        : { ico: '🏆', msg: 'Winners ready to announce.', hint: names, btns: present('btn-primary') };
+    }
+    if (act === 'icebreaker' && !S.groupsConfirmed) return { ico: '👥', msg: 'Winners are on screen. Confirm the nominator groups next.', hint: isHost ? 'Story Chain needs them: Group A does the nominating.' : 'Only the host can confirm them. Ask before you continue.', btns: isHost ? btn('groups_confirm', '✓ Confirm groups', 'btn-primary') + btn('tab', 'Edit groups', 'btn-ghost', { tab: 'groups' }) : continueBtn };
+    return { ico: '🎉', msg: 'The winners are on screen.', hint: 'Continue when the applause is over.', btns: continueBtn };
   }
 
   function renderCoach() {
@@ -533,7 +595,35 @@
     const act = S.currentActivity;
     if (act === 'lobby') return SS.patch($('tab-run'), lobbyHtml());
     if (act === 'wrapup') return SS.patch($('tab-run'), wrapHtml());
+    if (S.activity.status === 'done') return SS.patch($('tab-run'), `<div class="run"><div>${winnersCard(act)}</div><div>${act === 'icebreaker' ? groupsCard() : ''}${turnsHtml()}</div></div>`);
     SS.patch($('tab-run'), `<div class="run"><div>${stageHtml()}${turnsHtml()}</div><div class="lineup">${requestsHtml()}${queueHtml()}</div></div>`);
+  }
+
+  const RESULT_LABEL = { awaiting: 'Awaiting winners', submitted: 'Ready to announce', presented: 'On screen' };
+  function winnersCard(act) {
+    const r = S.activityStatus[act];
+    const title = esc(SS.ACT_TITLES[act]);
+    const head = `<div class="sec-h"><h2>🏆 ${title} winners</h2><span class="pill ${r.results === 'awaiting' ? 'pill-warn' : 'pill-ok'}">${S.currentActivity === 'wrapup' && r.results === 'presented' ? 'Announced' : RESULT_LABEL[r.results]}</span></div>`;
+    const present = r.results === 'submitted' && S.status === 'live' ? btn('winners_present', '🏆 Present winners', isHost && S.cohost.assigned ? 'btn-ghost' : 'btn-primary btn-lg', { activity: act, rev: r.resultsRev }) : '';
+    const reopen = isHost && act === S.currentActivity ? `<p class="muted-note">Ended by mistake? ${btn('goto_activity', `Reopen ${title}`, 'btn-xs btn-ghost', { key: act }, `data-confirm="Reopen ${title}?" data-confirm-body="The screen goes back to the activity. Finished turns are kept, but the waiting queue needs adding again." data-confirm-ok="Reopen"`)}</p>` : '';
+    if (!isHost || (r.results !== 'awaiting' && !editing.has(act))) {
+      return `<div class="card">${head}${r.winners.length ? `<ol class="win-list">${r.winners.map((n) => `<li>${esc(n)}</li>`).join('')}</ol>` : '<p class="empty">The host hasn’t sent the winners yet.</p>'}<div class="row">${present}${isHost ? btn('winnersEdit', 'Edit winners', 'btn-ghost', { act }) : ''}</div>${reopen}</div>`;
+    }
+    const names = draft(act);
+    const has = (n) => names.some((x) => x.trim().toLowerCase() === n.toLowerCase());
+    return `<div class="card">${head}
+      ${r.spoke.length ? `<p class="muted">Tap the people who won, or type a name.</p><div class="win-picks">${r.spoke.map((n) => `<button type="button" class="pchip ${has(n) ? 'on' : ''}" aria-pressed="${has(n)}" data-a="winnerPick" data-p='${esc(JSON.stringify({ act, name: n }))}'>${esc(n)}</button>`).join('')}</div>` : '<p class="muted">Type the winners’ names.</p>'}
+      ${names.map((n, i) => `<div class="win-row"><input type="text" maxlength="40" aria-label="Winner ${i + 1}" placeholder="Winner’s name" data-winner-act="${act}" data-winner-i="${i}" data-keep="win-${act}-${draftGen}-${i}" value="${esc(n)}">${names.length > 1 ? btn('winnerDrop', '✕', 'btn-sm btn-ghost icon-btn', { act, i }, `aria-label="Remove winner ${i + 1}"`) : ''}</div>`).join('')}
+      <div class="row">${btn('winnerRow', 'Add another name', 'btn-sm btn-ghost', { act })}</div>
+      <div class="row win-send">${btn('winnersSend', 'Submit winners', 'btn-primary btn-lg', { act })}${editing.has(act) ? btn('winnersCancel', 'Cancel', 'btn-ghost', { act }) : ''}</div>
+      <p class="muted-note">${S.cohost.assigned ? `${esc(S.cohost.name)} then presents them.` : 'You then choose when to present them.'} Nothing shows on screen before that.</p>${reopen}</div>`;
+  }
+
+  function groupsCard() {
+    const line = (g) => `<p><b>Group ${g}</b>: ${S.groups[g].map((m) => esc(m.name)).join(', ') || 'nobody yet'}</p>`;
+    return `<div class="card"><div class="sec-h"><h2>👥 Nominator groups</h2><span class="pill ${S.groupsConfirmed ? 'pill-ok' : 'pill-warn'}">${S.groupsConfirmed ? 'Confirmed' : 'Not confirmed'}</span></div>
+      <p class="muted">Group A nominates for Story Chain, Group B for the 60-Second Challenge.</p>${line('A')}${line('B')}
+      ${isHost && !S.groupsConfirmed ? `<div class="row">${btn('groups_confirm', '✓ Confirm groups', 'btn-done')}${btn('tab', 'Edit groups', 'btn-ghost', { tab: 'groups' })}</div>` : ''}</div>`;
   }
 
   function lobbyHtml() {
@@ -567,7 +657,7 @@
     return `<div class="run"><div class="card"><div class="sec-h"><h2>🎉 Session summary</h2></div><ul class="list">${by}</ul>
       <p style="margin-top:0.8rem"><b>${S.participants.length - none.length}</b> of ${S.participants.length} participants actually spoke.</p>
       ${none.length ? `<details><summary>${none.length} didn’t speak</summary><p class="muted">${none.map((p) => esc(p.name)).join(', ')}</p></details>` : ''}
-      ${isHost ? `<div class="row" style="margin-top:1rem">${btn('exportCsv', '⬇ Export CSV', 'btn-primary')}${btn('exportJson', '⬇ Full data (JSON)', 'btn-ghost')}</div>` : ''}</div></div>`;
+      ${isHost ? `<div class="row" style="margin-top:1rem">${btn('exportCsv', '⬇ Export CSV', 'btn-primary')}${btn('exportJson', '⬇ Full data (JSON)', 'btn-ghost')}</div>` : ''}</div><div>${ACTS.filter((k) => S.activityStatus[k].results !== 'none' && S.activityStatus[k].status === 'done').map(winnersCard).join('')}</div></div>`;
   }
 
   function stageHtml() {
@@ -581,7 +671,8 @@
       h += topic ? `<div class="stage-prompt"><small class="muted">${esc(topic.category || '')} topic${S.current ? '' : ' · ready for the next speaker'}</small><br>${esc(topic.text)}</div>` : '<div class="stage-prompt empty-prompt">No topic yet. Pick one now or once the speaker is called.</div>';
       if (a.status === 'active') h += `<div class="pchips">${btn('random_topic', '🎲 Random topic', 'btn-sm btn-purple')}${btn('topics', '📚 Topic bank', 'btn-sm btn-ghost')}</div>`;
     } else {
-      h += a.prompt ? `<div class="stage-prompt">${esc(a.prompt)}</div>` : '<div class="stage-prompt empty-prompt">No prompt set.</div>';
+      h += a.prompt ? `<div class="stage-prompt">${a.promptHidden ? '<small class="muted">Hidden from the screen until you call the next speaker</small><br>' : ''}${esc(a.prompt)}</div>` : '<div class="stage-prompt empty-prompt">No prompt set.</div>';
+      if (S.story) h += `<div class="story-step"><b>Speaker ${S.story.position} of about ${S.story.total}: ${esc(S.story.title)}</b><small>${esc(S.story.text)}${a.nominationsOpen ? ' Fewer people than planned? Close nominations and the ending moves up.' : ''}</small></div>`;
       if (a.promptCount > 1 && a.status === 'active') {
         const per = S.progress && S.progress.perPrompt;
         h += `<div class="pchips"><small class="muted">Show prompt:</small>${Array.from({ length: a.promptCount }, (_, i) => {
@@ -602,30 +693,30 @@
     const t = S.timer;
     const c = S.configs[act];
     const tb = [];
-    const chal = act === 'challenge' && cur && cur.topic;
+    const ready = cur && (act !== 'challenge' || cur.topic);
     const prepOn = t.phase === 'prep';
-    if (chal && prepOn) tb.push(btn('start_speaking', '▶ Start speaking', 'btn-sm btn-primary'));
-    if (chal && !prepOn && t.state === 'idle') {
-      if (c.prepSeconds) tb.push(btn('start_prep', `⏳ ${c.prepSeconds}s prep`, 'btn-sm btn-ghost'));
-      tb.push(btn('start_speaking', `▶ Start ${c.timerSeconds}s`, 'btn-sm btn-ghost'));
-    } else if (t.state === 'running') tb.push(btn('timer', '⏸ Pause', 'btn-sm btn-ghost', { op: 'pause' }));
-    else if (t.state === 'paused') tb.push(btn('timer', '▶ Resume', 'btn-sm btn-ghost', { op: 'resume' }));
-    else if (!(chal && prepOn)) tb.push(btn('timer', `▶ Start ${Math.round(t.durationMs / 1000)}s`, 'btn-sm btn-ghost', { op: 'start' }));
-    tb.push(btn('timer', '+15s', 'btn-sm btn-ghost', { op: 'add', seconds: 15 }));
-    tb.push(btn('timer', '↺', 'btn-sm btn-ghost', { op: 'reset', seconds: c.timerSeconds }, 'title="Reset timer" aria-label="Reset timer"'));
-    if (t.state === 'running' || t.state === 'paused') tb.push(btn('timer', '■ End', 'btn-sm btn-ghost', { op: 'end' }));
-    const timer = `<div class="timer-row">${prepOn ? `<span class="pill pill-warn">${t.speakerReady ? '✋ Ready · ' : ''}Prep time</span>` : ''}<span class="timer-digits js-timer" aria-live="off"></span>${tb.join('')}</div>`;
+    if (act === 'story') {
+      if (cur && t.state === 'idle') tb.push(btn('timer', `▶ Start ${c.timerSeconds}s`, 'btn-sm btn-primary', { op: 'start' }));
+    } else if (ready && t.state === 'idle') {
+      if (c.prepSeconds) tb.push(btn('start_prep', `▶ Start ${c.prepSeconds}s prep`, 'btn-sm btn-primary'));
+      tb.push(btn('start_speaking', `${c.prepSeconds ? 'Skip to' : '▶ Start'} ${c.timerSeconds}s speaking`, `btn-sm ${c.prepSeconds ? 'btn-ghost' : 'btn-primary'}`));
+    } else if (ready && prepOn) tb.push(btn('start_speaking', '▶ Start speaking', 'btn-sm btn-primary'));
+    if (t.state === 'running' && !timerZero()) tb.push(btn('timer', '⏸ Pause', 'btn-sm btn-ghost', { op: 'pause' }));
+    if (t.state === 'paused') tb.push(btn('timer', '▶ Resume', 'btn-sm btn-ghost', { op: 'resume' }));
+    if (t.state !== 'idle') tb.push(btn('timer', '+15s', 'btn-sm btn-ghost', { op: 'add', seconds: 15 }), btn('timer', '↺ Restart turn', 'btn-sm btn-ghost', { op: 'reset', seconds: c.timerSeconds }));
+    if (t.state === 'paused' || (t.state === 'running' && !timerZero())) tb.push(btn('timer', '■ End time', 'btn-sm btn-ghost', { op: 'end' }));
+    const timer = `<div class="dash-clocks">${SS.clocks(S).map((k) => `<div class="dash-clock ${k.status}" data-clock="${k.key}"><span>${k.label}</span><b class="js-timer" aria-live="off"></b></div>`).join('')}</div>${t.speakerReady ? '<span class="pill pill-warn">✋ They tapped “I’m ready”</span>' : ''}${tb.length ? `<div class="timer-row">${tb.join('')}</div>` : ''}`;
     if (cur) {
       const turnSrc = S.turns.find((x) => x.id === cur.turnId);
       const nom = S.nominations.find((n) => n.nomineeId === cur.participantId && n.status === 'approved');
       const sub = nom ? `nominated by ${nom.nominator}` : turnSrc ? SOURCE[turnSrc.source] || '' : '';
-      h += `<div class="speaker" style="margin-top:0.9rem"><div class="label">${chal && prepOn ? 'Preparing' : 'Now speaking'}</div><div class="who">${esc(cur.name)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}
+      h += `<div class="speaker" style="margin-top:0.9rem"><div class="label">${prepOn ? 'Preparing' : t.state === 'idle' ? 'Up now' : 'Now speaking'}</div><div class="who">${esc(cur.name)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}
         <div class="big-actions">${btn('mark_done', '✓ Done (they spoke)', 'btn-done', { turnId: cur.turnId })}${btn('mark_skip', 'Skip (pass)', 'btn-skip', { turnId: cur.turnId })}</div>
         <div class="alt-actions">${btn('mark_done', '✍️ Answered in chat', 'btn-xs btn-ghost', { turnId: cur.turnId, mode: 'chat' })}<small>Typed their answer in the Meet chat? That counts too.</small></div>${timer}</div>`;
     } else if (a.status === 'active') {
       const q = S.queue[0];
-      h += `<div class="speaker idle" style="margin-top:0.9rem"><div class="label">Now speaking</div><div class="who">${q ? `Next up: ${esc(q.name)}` : 'Nobody yet'}</div>
-        ${q ? `<div class="big-actions">${btn('next_speaker', `▶ Call ${esc(q.name)}`, 'btn-primary')}<span></span></div>` : '<p class="muted" style="margin:0">Add someone from the Line-up →</p>'}${timer}</div>`;
+      h += `<div class="speaker idle" style="margin-top:0.9rem"><div class="label">${q ? 'Next up' : 'Now speaking'}</div><div class="who">${q ? esc(q.name) : 'Nobody yet'}</div>
+        ${q ? `<div class="big-actions">${btn('next_speaker', `▶ Call ${esc(q.name)}`, 'btn-primary')}</div>` : '<p class="muted" style="margin:0">Add someone from the Line-up →</p>'}${timer}</div>`;
     }
     return `${h}</div>`;
   }
@@ -678,6 +769,7 @@
         ${!S.current && active ? btn('next_speaker', 'Call', 'btn-xs btn-purple', { turnId: q.turnId }) : ''}
         ${btn('queue_move', '▲', 'btn-xs btn-ghost icon-btn', { turnId: q.turnId, dir: 'up' }, `aria-label="Move ${esc(q.name)} up" ${i === 0 ? 'disabled' : ''}`)}
         ${btn('queue_move', '▼', 'btn-xs btn-ghost icon-btn', { turnId: q.turnId, dir: 'down' }, `aria-label="Move ${esc(q.name)} down" ${i === S.queue.length - 1 ? 'disabled' : ''}`)}
+        ${active ? btn('mark_skip', 'Skip', 'btn-xs btn-ghost', { turnId: q.turnId }, `title="They’d rather not speak. Recorded as a pass."`) : ''}
         ${btn('queue_remove', '✕', 'btn-xs btn-ghost icon-btn', { turnId: q.turnId }, `aria-label="Remove ${esc(q.name)} from queue"`)}</li>`;
     }).join('')}</ol>` : '<p class="empty">The queue is empty.</p>';
     if (active) {
@@ -708,7 +800,10 @@
     });
     const dots = (p) => `<span class="dots" title="${ACTS.map((k) => `${SS.ACT_TITLES[k]}: ${p.spoke[k] ? 'spoke' : p.skipped[k] ? 'skipped' : '—'}`).join('\n')}">${ACTS.map((k) => `<i class="${p.spoke[k] ? 'on' : p.skipped[k] ? 'skip' : ''}"></i>`).join('')}</span>`;
     const rows = list.map((p) => {
-      const status = p.queued ? (p.queued.status === 'current' ? '<span class="pill pill-a">speaking</span>' : '<span class="pill pill-a">queued</span>') : '';
+      const status = !ACTS.includes(curAct) ? '' : p.queued && p.queued.status === 'current' ? '<span class="pill pill-a">In progress</span>'
+        : p.queued ? '<span class="pill">Not started, in queue</span>'
+          : p.spoke[curAct] ? '<span class="pill pill-ok">Done</span>'
+            : p.skipped[curAct] ? '<span class="pill pill-warn">Skipped</span>' : '<span class="pill">Not started</span>';
       const elig = ACTS.includes(curAct) && !p.eligible.ok && !p.queued && !Object.keys(p.spoke).length ? `<small class="muted">${esc(p.eligible.reason)}</small>` : '';
       let row = `<tr data-row="${p.id}" style="cursor:pointer"><td style="width:12px"><span class="online ${p.online ? 'on' : ''}" title="${p.online ? 'Online' : 'Offline'}"></span></td>
         <td><span class="pname">${esc(p.name)}</span> ${p.listening ? '<span class="pill" title="Asked not to be picked to speak today">👂 listening</span> ' : ''}${p.group ? `<span class="pill ${p.group === 'A' ? 'pill-a' : 'pill-b'}">Group ${p.group}</span>` : ''} ${status}<br>${elig}</td>
@@ -759,7 +854,6 @@
   function renderScores() {
     const j = S.judging;
     const ids = [...new Set(S.participants.filter((p) => p.spoke.challenge).map((p) => p.id).concat(S.currentActivity === 'challenge' && S.current ? [S.current.participantId] : []))];
-    const winners = new Set(S.winners.map((w) => w.participantId));
     const scoreOf = (pid) => (S.scores.find((s) => s.participantId === pid) || { scores: {}, notes: '' });
     let h = `<div class="card"><div class="sec-h"><h2>🏅 60-Second Challenge scores <small class="muted">(only you see this)</small></h2>${btn('judging', 'Edit criteria', 'btn-xs btn-ghost')}</div>`;
     if (!ids.length) h += '<p class="empty">Speakers appear here once they take their 60-Second Challenge turn.</p>';
@@ -768,10 +862,9 @@
       const total = Object.values(sc.scores).reduce((x, y) => x + y, 0);
       h += `<div class="score-card"><div class="row between"><b>${esc(P(pid).name)}</b><span class="pill">${total}/${j.max * j.criteria.length}</span></div>
         <div class="score-row">${j.criteria.map((c, i) => `<label class="score-cell"><span>${esc(c)}</span><input type="number" min="0" max="${j.max}" data-keep="sc-${pid}-${i}" value="${sc.scores[c] ?? ''}" aria-label="${esc(c)} for ${esc(P(pid).name)}"></label>`).join('')}</div>
-        <div class="row"><input type="text" class="grow" data-keep="sn-${pid}" value="${esc(sc.notes || '')}" placeholder="Notes (optional)" maxlength="1000">${btn('saveScore', 'Save', 'btn-xs btn-purple', { pid })}${winners.has(pid) ? btn('winner_remove', '🏆 Winner ✕', 'btn-xs btn-done', { participantId: pid }) : btn('winner_add', '🏆 Mark winner', 'btn-xs btn-ghost', { participantId: pid })}</div></div>`;
+        <div class="row"><input type="text" class="grow" data-keep="sn-${pid}" value="${esc(sc.notes || '')}" placeholder="Notes (optional)" maxlength="1000">${btn('saveScore', 'Save', 'btn-xs btn-purple', { pid })}</div></div>`;
     }
-    h += `<p class="muted-note">You decide the winners. Nothing is decided automatically from scores or speaking time.</p></div>`;
-    h += `<div class="card"><div class="sec-h"><h2>🏆 Winners</h2>${S.winners.length ? btn('show_winners', S.showWinners ? 'Hide from screen' : 'Show on Presentation Screen 🎉', 'btn-xs btn-purple', { show: !S.showWinners }) : ''}</div>${S.winners.length ? `<ul class="list">${S.winners.map((w) => `<li><span class="name">${esc(w.name)}${w.note ? ` <small class="muted">${esc(w.note)}</small>` : ''}</span>${btn('winner_remove', '✕', 'btn-xs btn-ghost icon-btn', { participantId: w.participantId })}</li>`).join('')}</ul>` : '<p class="empty">No winners recorded.</p>'}</div>`;
+    h += `<p class="muted-note">You decide the winners. Nothing is decided automatically from scores or speaking time. Enter them on the Run tab when an activity ends.</p></div>`;
     SS.patch($('tab-scores'), h);
   }
 
@@ -781,7 +874,7 @@
     const acts = ACTS.map((k) => {
       const c = S.configs[k];
       const sub = k === 'icebreaker' ? `Target ${c.target} · ${c.prompts.length} prompts · groups ${c.groupASize}/${c.groupBSize}` : k === 'final' ? `${c.prompts.length} prompts · ${c.target ? `target ${c.target}` : 'everyone left'}` : `Target ${c.target} · ${c.nominationLimit} nomination${c.nominationLimit === 1 ? '' : 's'} each`;
-      return row(`${S.activities.find((a) => a.key === k).emoji} ${esc(SS.ACT_TITLES[k])}`, `${esc(sub)} · ${k === 'challenge' ? `${c.prepSeconds ?? 60}s prep + ${c.timerSeconds}s speaking` : `${c.timerSeconds}s timer`}`, isHost ? btn('settings', 'Edit', 'btn-xs btn-ghost', { act: k }) : '');
+      return row(`${S.activities.find((a) => a.key === k).emoji} ${esc(SS.ACT_TITLES[k])}`, `${esc(sub)} · ${c.prepSeconds ? `${c.prepSeconds}s prep + ${c.timerSeconds}s speaking` : `${c.timerSeconds}s timer`}`, isHost ? btn('settings', 'Edit', 'btn-xs btn-ghost', { act: k }) : '');
     }).join('');
     SS.patch($('tab-setup'), `<div class="setup-grid">
       <div class="card"><h2>Activities</h2>${acts}${row('📚 Topic bank', `${S.topics.length} topics for the 60-Second Challenge`, btn('topics', isHost ? 'Edit' : 'View', 'btn-xs btn-ghost'))}</div>
@@ -808,15 +901,16 @@
 
   // Timer display: derived from server state + server clock, never counted locally.
   let wasZero = false;
+  let wasCounting = false;
   function tick() {
     if (!S) return;
-    const ms = SS.timerRemaining(S.timer);
     const zero = timerZero();
-    document.querySelectorAll('.js-timer').forEach((el) => {
-      el.textContent = SS.fmtTime(ms);
-      el.classList.toggle('zero', zero);
-    });
-    if (zero !== wasZero) { wasZero = zero; renderCoach(); }
+    for (const c of SS.clocks(S)) {
+      document.querySelectorAll(`[data-clock="${c.key}"] .js-timer`).forEach((el) => { el.textContent = SS.fmtTime(c.ms); el.classList.toggle('zero', !!c.over); });
+    }
+    const act = S.activityStatus[S.currentActivity];
+    const counting = !!act && act.status === 'done' && act.intermissionEndsAt > SS.clock.now();
+    if (zero !== wasZero || counting !== wasCounting) { wasZero = zero; wasCounting = counting; renderCoach(); if (tab === 'run') renderRun(); }
   }
   setInterval(tick, 200);
 

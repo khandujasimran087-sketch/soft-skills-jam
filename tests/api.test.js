@@ -127,7 +127,10 @@ async function test(name, fn) {
     assert.equal((await act(cohost, 'update_config', { activity: 'story', config: { target: 3 } })).status, 403);
     assert.equal((await act(cohost, 'cohost_create', { name: 'Me' })).status, 403);
     assert.equal((await act(cohost, 'cohost_permissions', { canAdvance: true })).status, 403);
-    assert.equal((await act(cohost, 'advance')).status, 403, 'co-host cannot advance without permission');
+    assert.equal(s.cohost.canAdvance, true, 'a new co-host runs the flow by default');
+    await act(host, 'update_config', { activity: 'icebreaker', config: { prompts: ['One?', 'Two?', 'Three?'], perPromptTargets: [5, 5, 5] } });
+    await act(host, 'cohost_permissions', { canAdvance: false });
+    assert.equal((await act(cohost, 'advance')).status, 403, 'co-host cannot advance once the host turns it off');
     assert.equal((await act(host, 'cohost_permissions', { canAdvance: true })).status, 200);
     assert.equal((await act(cohost, 'advance')).status, 200, 'co-host can advance once allowed');
     assert.equal((await state(host)).currentActivity, 'icebreaker');
@@ -239,7 +242,7 @@ async function test(name, fn) {
     const e = await act(host, 'end_activity');
     assert.equal(e.status, 200, JSON.stringify(e.body));
     let hs = await state(host);
-    assert.equal(hs.flash.text, 'You showed up. Now you get to decide who goes next.');
+    assert.equal(hs.results.state, 'intermission');
     assert.equal(hs.groups.A.length, 10);
     assert.equal(hs.groups.B.length, 5);
     assert.equal(hs.groupsConfirmed, false);
@@ -253,7 +256,8 @@ async function test(name, fn) {
     const speakers = new Set(names.slice(0, 15).map(pid));
     for (const id of [...groupA, ...groupB]) assert.ok(speakers.has(id), 'only actual speakers become nominators');
     // groups stay fixed across advance
-    assert.equal((await act(host, 'advance')).status, 200);
+    assert.equal((await act(host, 'advance')).status, 409, 'warns that winners are missing');
+    assert.equal((await act(host, 'advance', { force: true })).status, 200);
     hs = await state(host);
     assert.equal(hs.currentActivity, 'story');
     assert.deepEqual(hs.groups.A.map((x) => x.id), groupA);
@@ -448,7 +452,6 @@ async function test(name, fn) {
     // Judging (host only)
     assert.equal((await act(cohost, 'score_set', { participantId: pid(names[17]), scores: { Clarity: 4 } })).status, 403);
     assert.equal((await act(host, 'score_set', { participantId: pid(names[17]), scores: { Clarity: 4, Confidence: 5 }, notes: 'Great hook' })).status, 200);
-    assert.equal((await act(host, 'winner_add', { participantId: pid(names[17]), note: 'Course spot' })).status, 200);
     hs = await state(host);
     assert.equal(hs.scores[0].scores.Clarity, 4);
   });

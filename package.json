@@ -4,10 +4,15 @@
   "private": true,
   "description": "Live soft-skills session companion: activities, volunteering, nominations, speaking queues, timers and a presentation screen.",
   "main": "server.js",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node --no-warnings server.js",
-    "test": "node --no-warnings tests/api.test.js && node --no-warnings tests/loopholes.test.js && node --no-warnings tests/e2e.test.js",
+    "test": "node --no-warnings tests/api.test.js && node --no-warnings tests/loopholes.test.js && node --no-warnings tests/flow.test.js && node --no-warnings tests/e2e.test.js",
     "video": "node --no-warnings tests/video/make-video.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.64.1"
   }
 }

@@ -12,12 +12,12 @@ const ACTIVITY_META = {
   icebreaker: {
     title: 'Icebreakers',
     emoji: '🧊',
-    instructions: 'Tap “I’ll go!” on your device to volunteer. When you’re picked, answer the prompt in your own words.',
+    instructions: 'Tap “I’ll go!” on your device to volunteer. When you’re picked, you get time to prepare, then time to speak.',
   },
   story: {
     title: 'Story Chain',
     emoji: '📖',
-    instructions: 'Group A nominates storytellers. Each storyteller picks up where the last one stopped and adds the next part.',
+    instructions: 'Group A nominates storytellers. Each one picks up where the last one stopped.',
   },
   challenge: {
     title: '60-Second Challenge',
@@ -36,18 +36,22 @@ const ACTIVITY_META = {
   },
 };
 
-// Celebration shown when an activity is ended.
-const END_MESSAGES = {
-  icebreaker: { text: 'You showed up. Now you get to decide who goes next.', sub: 'Icebreakers complete' },
-  story: { text: 'What a story! 📖', sub: 'Story Chain complete — up next: the 60-Second Challenge' },
-  challenge: { text: 'Clear, confident, brilliant. ⏱️', sub: '60-Second Challenge complete — final round next' },
-  final: { text: 'Every voice counts. Thank you! 🎤', sub: 'Final Round complete' },
-};
-
 const ICEBREAKER_PROMPTS = [
   'If your personality were a food, what would it be?',
   'If you could instantly become an expert in something, what would you choose?',
   "If you could borrow one person's brain for a day, whose would it be?",
+  'What is the best piece of advice you have ignored?',
+  'If you had to give a talk with no slides and no notes, what would it be about?',
+  'Which small everyday thing deserves its own award?',
+  'What did you believe as a child that makes you laugh now?',
+  'If you could have dinner with your future self, what would you ask first?',
+  'What is a food combination you love that others find strange?',
+  'If your phone could talk, what would it say about you?',
+  'What is something new you tried recently, and how did it go?',
+  'If you could live in any film or book for a week, which one would you choose?',
+  'What is a small win from this month that you are proud of?',
+  'If you could make one rule that everyone had to follow for a day, what would it be?',
+  'Who has taught you something important without knowing it?',
 ];
 
 const STORY_PROMPT = 'You wake up one morning and discover that everyone in the world can hear your thoughts…';
@@ -127,18 +131,19 @@ function defaultConfig(key) {
       return {
         target: 15,
         prompts: ICEBREAKER_PROMPTS.slice(),
-        perPromptTargets: [5, 5, 5],
+        perPromptTargets: ICEBREAKER_PROMPTS.map(() => 1),
         currentPrompt: 0,
-        timerSeconds: 45,
+        prepSeconds: 45,
+        timerSeconds: 50,
         groupASize: 10,
         groupBSize: 5,
       };
     case 'story':
       return { target: 10, prompt: STORY_PROMPT, nominationLimit: 1, timerSeconds: 60 };
     case 'challenge':
-      return { target: 5, nominationLimit: 1, timerSeconds: 60, prepSeconds: 60, categories: Object.keys(TOPICS), currentTopicId: null };
+      return { target: 5, nominationLimit: 1, timerSeconds: 60, prepSeconds: 45, categories: Object.keys(TOPICS), currentTopicId: null };
     case 'final':
-      return { target: 0, prompts: FINAL_PROMPTS.slice(), currentPrompt: 0, timerSeconds: 60 };
+      return { target: 0, prompts: FINAL_PROMPTS.slice(), currentPrompt: 0, prepSeconds: 30, timerSeconds: 60 };
     default:
       return {};
   }
@@ -147,7 +152,6 @@ function defaultConfig(key) {
 module.exports = {
   ACTIVITY_ORDER,
   ACTIVITY_META,
-  END_MESSAGES,
   ICEBREAKER_PROMPTS,
   STORY_PROMPT,
   FINAL_PROMPTS,

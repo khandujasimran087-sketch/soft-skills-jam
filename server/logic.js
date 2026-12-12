@@ -1,6 +1,7 @@
 'use strict';
 // Session loading, participation/eligibility rules and role-specific views.
 const { ACTIVITY_ORDER, ACTIVITY_META } = require('./defaults');
+const { storyGuide } = require('./story');
 
 const SPEAKING_ACTS = ACTIVITY_ORDER;
 const NOMINATION_GROUP = { story: 'A', challenge: 'B' };
@@ -38,6 +39,9 @@ function load(db, sessionId) {
       config: parseJson(a.config, {}),
       startedAt: a.started_at,
       endedAt: a.ended_at,
+      results: a.results_state,
+      resultsRev: a.results_rev,
+      intermissionEndsAt: a.intermission_ends_at,
     };
   }
   const everyone = db.prepare('SELECT * FROM participants WHERE session_id = ? ORDER BY joined_at, id').all(sessionId);
@@ -186,10 +190,40 @@ function progress(ctx, act) {
   return out;
 }
 
+// Already passed on their turn in this activity, so bulk and random picks leave them alone.
+function skippedHere(ctx, pid, act) {
+  return ctx.turns.some((t) => t.participant_id === pid && t.activity === act && t.status === 'skipped');
+}
+
+// The story part for whoever is up, or for the next speaker. Skips don't use up a position.
+function storyView(ctx) {
+  const a = ctx.acts.story;
+  if (ctx.s.current_activity !== 'story' || a.status !== 'active') return null;
+  const done = doneCount(ctx, 'story');
+  const lineup = done + ctx.turns.filter((t) => t.activity === 'story' && LIVE_TURN.has(t.status)).length;
+  // While nominations are open more people can still come, up to the target or the last eligible person.
+  const expected = a.nominationsOpen ? Math.min(Math.max(Number(a.config.target) || 0, lineup), lineup + eligibleList(ctx, 'story').length) : lineup;
+  return storyGuide(done + 1, expected);
+}
+
+const winnersOf = (ctx, act) => ctx.db.prepare('SELECT name, participant_id FROM winners WHERE session_id = ? AND activity = ? ORDER BY id').all(ctx.s.id, act);
+
+// What everyone may know: "submitted" looks the same as "awaiting" until the names are presented.
+function resultsView(ctx, act) {
+  const a = ctx.acts[act];
+  if (!a || a.status !== 'done' || a.results === 'none') return null;
+  if (a.results === 'presented') return { state: 'presented', winners: winnersOf(ctx, act).map((w) => w.name) };
+  return { state: 'intermission', endsAt: a.intermissionEndsAt };
+}
+
 // ---- Views -----------------------------------------------------------------
 
-function timerView(s) {
+function timerView(ctx) {
+  const s = ctx.s;
+  const a = ctx.acts[s.current_activity];
   return {
+    prepMs: a ? (Number(a.config.prepSeconds) || 0) * 1000 : 0,
+    speakMs: a ? (Number(a.config.timerSeconds) || 60) * 1000 : 0,
     state: s.timer_state,
     durationMs: s.timer_duration_ms,
     remainingMs: s.timer_remaining_ms,
@@ -215,6 +249,8 @@ function publicView(ctx) {
   const cur = currentTurn(ctx);
   const nameOf = (pid) => (ctx.pById.get(pid) || {}).name || '?';
   const prompt = a ? activityPrompt(ctx, act) : { text: null };
+  // One speaker per prompt: nobody sees it before they're called, so prep time is equal for all.
+  const promptHidden = act === 'icebreaker' && !cur && Number((a.config.perPromptTargets || [])[prompt.index]) === 1;
   let currentView = null;
   if (cur) {
     let curPrompt = cur.prompt;
@@ -248,7 +284,8 @@ function publicView(ctx) {
       status: a ? a.status : null,
       nominationsOpen: a ? a.nominationsOpen : false,
       nominatingGroup: NOMINATION_GROUP[act] || null,
-      prompt: prompt.text,
+      prompt: promptHidden ? null : prompt.text,
+      promptHidden,
       promptIndex: prompt.index,
       promptCount: prompt.count,
       topicCategory: prompt.category || null,
@@ -259,7 +296,9 @@ function publicView(ctx) {
       emoji: ACTIVITY_META[k].emoji,
       status: ctx.acts[k] ? ctx.acts[k].status : (k === act ? 'active' : null),
     })),
-    timer: timerView(s),
+    timer: timerView(ctx),
+    story: storyView(ctx),
+    results: resultsView(ctx, act),
     current: currentView,
     queue,
     // Only public outcomes; skipped turns are not shown publicly.
@@ -270,9 +309,8 @@ function publicView(ctx) {
     progress: a ? progress(ctx, act) : null,
     groups: groupsView(ctx, false),
     flash,
-    winners: s.show_winners
-      ? ctx.db.prepare('SELECT participant_id FROM winners WHERE session_id = ? ORDER BY created_at').all(s.id).map((w) => nameOf(w.participant_id))
-      : null,
+    // Everything announced so far, for the wrap-up screen.
+    hallOfFame: ACTIVITY_ORDER.filter((k) => ctx.acts[k] && ctx.acts[k].status === 'done' && ctx.acts[k].results === 'presented').map((k) => ({ activity: k, title: title(k), winners: winnersOf(ctx, k).map((w) => w.name) })),
     participantCount: ctx.ps.length,
   };
 }
@@ -314,6 +352,7 @@ function staffView(ctx, role, online) {
   const act = ctx.s.current_activity;
   const nameOf = (pid) => (pid && ctx.pById.get(pid) ? ctx.pById.get(pid).name : null);
   v.role = role;
+  if (v.activity.promptHidden) v.activity.prompt = activityPrompt(ctx, act).text;
   v.participants = ctx.ps.map((p) => participantSummary(ctx, p, act, onlineIds.has(p.id)));
   v.onlineCount = ctx.ps.filter((p) => onlineIds.has(p.id)).length;
   v.screensOpen = online.screens || 0;
@@ -324,7 +363,7 @@ function staffView(ctx, role, online) {
   for (const k of ACTIVITY_ORDER) {
     if (ctx.acts[k]) {
       v.configs[k] = ctx.acts[k].config;
-      v.activityStatus[k] = { status: ctx.acts[k].status, nominationsOpen: ctx.acts[k].nominationsOpen, done: doneCount(ctx, k) };
+      v.activityStatus[k] = { status: ctx.acts[k].status, nominationsOpen: ctx.acts[k].nominationsOpen, done: doneCount(ctx, k), results: ctx.acts[k].results, resultsRev: ctx.acts[k].resultsRev, intermissionEndsAt: ctx.acts[k].intermissionEndsAt, winners: winnersOf(ctx, k).map((w) => w.name), spoke: [...new Set(ctx.turns.filter((t) => t.activity === k && t.status === 'done').map((t) => nameOf(t.participant_id)))] };
     }
   }
   v.volunteers = ctx.vols
@@ -371,8 +410,6 @@ function staffView(ctx, role, online) {
   if (role === 'host') {
     v.judging = parseJson(ctx.s.judging, { criteria: [], max: 5 });
     v.scores = ctx.db.prepare('SELECT * FROM scores WHERE session_id = ?').all(ctx.s.id).map((r) => ({ participantId: r.participant_id, scores: parseJson(r.scores, {}), notes: r.notes }));
-    v.winners = ctx.db.prepare('SELECT * FROM winners WHERE session_id = ? ORDER BY created_at').all(ctx.s.id).map((w) => ({ participantId: w.participant_id, name: nameOf(w.participant_id), note: w.note }));
-    v.showWinners = !!ctx.s.show_winners;
   }
   return v;
 }
@@ -456,6 +493,7 @@ module.exports = {
   liveNomination,
   eligibility,
   eligibleList,
+  skippedHere,
   presentNonSpeakers,
   nominatorStatus,
   doneCount,
@@ -463,6 +501,7 @@ module.exports = {
   currentTurn,
   activityPrompt,
   topicById,
+  progress,
   publicView,
   staffView,
   participantView,

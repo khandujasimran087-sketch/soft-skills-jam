@@ -6,6 +6,9 @@ const { DatabaseSync } = require('node:sqlite');
 function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
+  // Databases from before per-activity winners: that single list can't be assigned to an activity.
+  const oldWinners = db.prepare('PRAGMA table_info(winners)').all();
+  if (oldWinners.length && !oldWinners.some((c) => c.name === 'activity')) db.exec('ALTER TABLE winners RENAME TO winners_old');
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -19,7 +22,7 @@ function openDb(file) {
       host_hash TEXT NOT NULL,
       cohost_hash TEXT,
       cohost_name TEXT,
-      cohost_can_advance INTEGER NOT NULL DEFAULT 0,
+      cohost_can_advance INTEGER NOT NULL DEFAULT 1,
       current_activity TEXT NOT NULL DEFAULT 'lobby',  -- lobby | icebreaker | story | challenge | final | wrapup
       groups_confirmed INTEGER NOT NULL DEFAULT 0,
       timer_state TEXT NOT NULL DEFAULT 'idle',        -- idle | running | paused | ended
@@ -28,7 +31,6 @@ function openDb(file) {
       timer_started_at INTEGER,                        -- server epoch ms when the current running segment began
       flash TEXT,                                      -- JSON {id,text,sub,kind,at}
       judging TEXT NOT NULL,                           -- JSON {criteria[], max}
-      show_winners INTEGER NOT NULL DEFAULT 0,
       version INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       ended_at INTEGER
@@ -55,6 +57,10 @@ function openDb(file) {
       config TEXT NOT NULL,
       started_at INTEGER,
       ended_at INTEGER,
+      results_state TEXT NOT NULL DEFAULT 'none',      -- none | awaiting | submitted | presented
+      results_rev INTEGER NOT NULL DEFAULT 0,          -- bumped each time the host submits winners
+      intermission_ends_at INTEGER,
+      presented_at INTEGER,
       PRIMARY KEY (session_id, key)
     );
 
@@ -129,10 +135,10 @@ function openDb(file) {
     CREATE TABLE IF NOT EXISTS winners (
       id INTEGER PRIMARY KEY,
       session_id INTEGER NOT NULL REFERENCES sessions(id),
-      participant_id INTEGER NOT NULL REFERENCES participants(id),
-      note TEXT,
-      created_at INTEGER NOT NULL,
-      UNIQUE (session_id, participant_id)
+      activity TEXT NOT NULL,
+      participant_id INTEGER REFERENCES participants(id), -- null when the host typed a name nobody joined with
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS audit (
@@ -153,6 +159,13 @@ function openDb(file) {
   const tcols = new Set(db.prepare('PRAGMA table_info(turns)').all().map((c) => c.name));
   if (!tcols.has('answer_mode')) db.exec("ALTER TABLE turns ADD COLUMN answer_mode TEXT NOT NULL DEFAULT 'spoke'"); // spoke | chat
   if (!cols.has('speaker_ready')) db.exec('ALTER TABLE sessions ADD COLUMN speaker_ready INTEGER NOT NULL DEFAULT 0'); // current speaker tapped "I'm ready"
+  const acols = new Set(db.prepare('PRAGMA table_info(activities)').all().map((c) => c.name));
+  if (!acols.has('results_state')) {
+    db.exec(`ALTER TABLE activities ADD COLUMN results_state TEXT NOT NULL DEFAULT 'none';
+      ALTER TABLE activities ADD COLUMN results_rev INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE activities ADD COLUMN intermission_ends_at INTEGER;
+      ALTER TABLE activities ADD COLUMN presented_at INTEGER;`);
+  }
   return db;
 }
 

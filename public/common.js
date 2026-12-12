@@ -118,6 +118,20 @@ const SS = (() => {
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 
+  // The clocks to draw for the current activity, each waiting, active or finished.
+  // Both screens use this, so they can't disagree about which phase is on.
+  function clocks(S) {
+    const t = S.timer;
+    const speaking = t.phase !== 'prep' && t.state !== 'idle';
+    const live = timerRemaining(t);
+    const over = (t.state === 'running' && live <= 0) || t.state === 'ended';
+    const active = { status: 'on', ms: over ? 0 : live, over, paused: t.state === 'paused', total: t.durationMs };
+    const out = [];
+    if (t.prepMs || t.phase === 'prep') out.push({ key: 'prep', label: 'Prepare', ...(t.phase === 'prep' ? active : { status: speaking ? 'finished' : 'waiting', ms: speaking ? 0 : t.prepMs, total: t.prepMs }) });
+    out.push({ key: 'speak', label: S.currentActivity === 'story' ? 'Think and speak' : 'Speak', ...(speaking ? active : { status: 'waiting', ms: t.speakMs, total: t.speakMs }) });
+    return out;
+  }
+
   // ---- UI helpers -----------------------------------------------------------
   function toast(msg, kind = 'ok') {
     let box = document.getElementById('toasts');
@@ -189,5 +203,5 @@ const SS = (() => {
 
   const ACT_TITLES = { lobby: 'Welcome', icebreaker: 'Icebreakers', story: 'Story Chain', challenge: '60-Second Challenge', final: 'Final Round', wrapup: 'Wrap-up' };
 
-  return { esc, codeFromPath, token, saveToken, clearToken, api, connect, clock, timerRemaining, fmtTime, toast, patch, statusDot, confetti, copy, ACT_TITLES };
+  return { esc, codeFromPath, token, saveToken, clearToken, api, connect, clock, timerRemaining, fmtTime, clocks, toast, patch, statusDot, confetti, copy, ACT_TITLES };
 })();

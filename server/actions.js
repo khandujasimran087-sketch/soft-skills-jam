@@ -3,7 +3,7 @@
 // the caller's role has been checked against PERMISSIONS. Handlers re-validate
 // all rules against freshly loaded state; nothing is trusted from the client.
 const crypto = require('node:crypto');
-const { ACTIVITY_ORDER, ACTIVITY_META, END_MESSAGES, defaultConfig } = require('./defaults');
+const { ACTIVITY_ORDER, ACTIVITY_META, defaultConfig } = require('./defaults');
 const L = require('./logic');
 const { ApiError } = L;
 
@@ -51,6 +51,8 @@ const PERMISSIONS = {
   clear_flash: STAFF,
   advance: STAFF, // co-host additionally needs the host's permission (checked in handler)
   end_activity: STAFF, // same
+  winners_present: STAFF,
+  intermission_end: STAFF,
   // host only
   goto_activity: HOST,
   update_config: HOST,
@@ -69,14 +71,13 @@ const PERMISSIONS = {
   topic_delete: HOST,
   judging_update: HOST,
   score_set: HOST,
-  winner_add: HOST,
-  winner_remove: HOST,
-  show_winners: HOST,
+  winners_submit: HOST,
 };
 
 // ---- helpers ----------------------------------------------------------------
 
 const now = () => Date.now();
+const hasPrep = (act) => act === 'icebreaker' || act === 'challenge' || act === 'final';
 const randomToken = () => crypto.randomBytes(24).toString('base64url');
 const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
@@ -243,6 +244,8 @@ function canRunFlow(ctx, actor) {
   if (actor.role === 'cohost' && !ctx.s.cohost_can_advance) throw new ApiError(403, 'The host hasn’t allowed the co-host to change activities.');
 }
 
+const results = require('./results')({ audit, cleanName, nameKey, requireLive, now });
+
 function endActivityInternal(ctx, act, actor, { force }) {
   const a = ctx.acts[act];
   if (!a || a.status !== 'active') return;
@@ -257,8 +260,9 @@ function endActivityInternal(ctx, act, actor, { force }) {
   ctx.db.prepare("UPDATE volunteers SET status = 'declined' WHERE session_id = ? AND activity = ? AND status = 'pending'").run(ctx.s.id, act);
   ctx.db.prepare("UPDATE activities SET status = 'done', ended_at = ?, nominations_open = 0 WHERE session_id = ? AND key = ?").run(t, ctx.s.id, act);
   a.status = 'done';
-  const msg = END_MESSAGES[act];
-  if (msg) setFlash(ctx, msg.text, msg.sub, 'celebrate');
+  ctx.db.prepare('UPDATE sessions SET flash = NULL WHERE id = ?').run(ctx.s.id); // the intermission screen takes over
+  resetTimer(ctx, a.config.timerSeconds);
+  results.beginResults(ctx, act);
   audit(ctx, actor, 'end_activity', `${L.title(act)} ended with ${L.doneCount(ctx, act)} speaker(s)`);
   if (act === 'icebreaker' && !ctx.s.groups_confirmed) {
     // reload turns so group proposal sees the final statuses
@@ -276,11 +280,18 @@ function transitionIssues(ctx, target) {
     const cur = current(ctx);
     if (cur) issues.push(`${nameOf(ctx, cur.participant_id)} is still speaking (their turn won’t count).`);
     const q = ctx.turns.filter((t) => t.activity === act && t.status === 'queued').length;
+    const p = L.progress(ctx, act);
+    if (act === 'final' ? p.notOffered : p.done < p.target) issues.push(act === 'final' ? `${p.notOffered} ${p.notOffered === 1 ? 'person hasn’t' : 'people haven’t'} been offered a turn yet.` : `Only ${p.done} of ${p.target} planned speakers have spoken.`);
     if (q) issues.push(`${q} person${q === 1 ? ' is' : 's are'} still in the queue.`);
     const pn = ctx.noms.filter((n) => n.activity === act && n.status === 'pending').length;
     if (pn) issues.push(`${pn} nomination${pn === 1 ? ' is' : 's are'} still pending.`);
     const pv = ctx.vols.filter((v) => v.activity === act && v.status === 'pending').length;
     if (pv) issues.push(`${pv} volunteer${pv === 1 ? ' is' : 's are'} still waiting.`);
+  }
+  if (a && target) {
+    if (a.status === 'active') issues.push(`Moving on now skips the winners step for ${L.title(act)}.`);
+    else if (a.results === 'awaiting') issues.push(`The ${L.title(act)} winners haven’t been submitted yet.`);
+    else if (a.results === 'submitted') issues.push(`The ${L.title(act)} winners are ready but haven’t been presented.`);
   }
   if (target === 'story' && !ctx.s.groups_confirmed) issues.push('Nominator groups aren’t confirmed yet, so nobody can nominate.');
   if (target === 'challenge' && !ctx.s.groups_confirmed) issues.push('Nominator groups aren’t confirmed yet, so nobody can nominate.');
@@ -300,7 +311,7 @@ function startActivity(ctx, key) {
     if (ctx.acts[key].status === 'pending') {
       ctx.db.prepare("UPDATE activities SET status = 'active', started_at = ?, nominations_open = ? WHERE session_id = ? AND key = ?").run(t, opens, ctx.s.id, key);
     } else {
-      ctx.db.prepare("UPDATE activities SET status = 'active', ended_at = NULL WHERE session_id = ? AND key = ?").run(ctx.s.id, key);
+      ctx.db.prepare("UPDATE activities SET status = 'active', ended_at = NULL, results_state = 'none' WHERE session_id = ? AND key = ?").run(ctx.s.id, key);
     }
     ctx.acts[key].status = 'active';
     resetTimer(ctx, ctx.acts[key].config.timerSeconds);
@@ -408,12 +419,13 @@ H.queue_add = (ctx, actor, p) => {
 H.random_pick = (ctx, actor, p) => {
   const act = requireSpeakingActivity(ctx);
   let pool;
+  const passed = (pid) => L.skippedHere(ctx, pid, act);
   if (p.pool === 'volunteers') {
     pool = ctx.vols.filter((v) => v.activity === act && v.status === 'pending' && L.eligibility(ctx, v.participant_id, act).ok).map((v) => v.participant_id);
     if (!pool.length) throw new ApiError(409, 'No eligible volunteers are waiting.');
   } else {
-    pool = L.eligibleList(ctx, act).map((x) => x.id);
-    if (!pool.length) throw new ApiError(409, 'Everyone eligible is already queued or has spoken.');
+    pool = L.eligibleList(ctx, act).map((x) => x.id).filter((id) => !passed(id));
+    if (!pool.length) throw new ApiError(409, 'Everyone eligible is queued, has spoken, or passed on their turn.');
   }
   const pid = pool[crypto.randomInt(pool.length)];
   queueParticipant(ctx, act, pid, 'random', actor, false);
@@ -505,11 +517,11 @@ H.queue_remove = (ctx, actor, p) => {
 
 H.queue_all_eligible = (ctx, actor, p) => {
   const act = requireSpeakingActivity(ctx);
-  let list = L.eligibleList(ctx, act);
+  let list = L.eligibleList(ctx, act).filter((x) => !L.skippedHere(ctx, x.id, act));
   if (p.order === 'random') list = shuffle(list);
   for (const x of list) addTurn(ctx, act, x.id, act === 'final' ? 'final' : 'manual', false);
   audit(ctx, actor, 'queue_all_eligible', `${list.length} added (${p.order === 'random' ? 'random order' : 'join order'})`);
-  return { message: list.length ? `${list.length} added to the queue.` : 'Everyone eligible is already queued.' };
+  return { message: list.length ? `${list.length} added to the queue.` : 'Everyone who hasn’t passed is already queued.' };
 };
 
 H.next_speaker = (ctx, actor, p) => {
@@ -562,7 +574,8 @@ H.mark_done = (ctx, actor, p) => {
     // Only when this Done *reaches* the quota, so a host who goes back to an earlier prompt stays there.
     if (quota && doneHere === quota && i < (c.prompts || []).length - 1) {
       saveConfig(ctx, act, { ...c, currentPrompt: i + 1 });
-      setFlash(ctx, `Prompt ${i + 2} of ${c.prompts.length}`, c.prompts[i + 1], 'info');
+      // With one speaker per prompt, showing the next prompt early would be unfair extra prep time.
+      if (quota > 1) setFlash(ctx, `Prompt ${i + 2} of ${c.prompts.length}`, c.prompts[i + 1], 'info');
     }
   }
   audit(ctx, actor, 'mark_done', `${nameOf(ctx, cur.participant_id)} ${mode === 'chat' ? 'answered in the chat' : 'spoke'} in ${L.title(act)}`);
@@ -570,6 +583,13 @@ H.mark_done = (ctx, actor, p) => {
 };
 
 H.mark_skip = (ctx, actor, p) => {
+  // Someone waiting in the queue can pass without being called up first.
+  const waiting = p.turnId && ctx.turns.find((t) => t.id === Number(p.turnId) && t.status === 'queued');
+  if (waiting) {
+    ctx.db.prepare("UPDATE turns SET status = 'skipped', completed_at = ?, completed_by = ? WHERE id = ?").run(now(), actor.label, waiting.id);
+    audit(ctx, actor, 'mark_skip', `${nameOf(ctx, waiting.participant_id)} skipped in ${L.title(waiting.activity)}`);
+    return { message: `${nameOf(ctx, waiting.participant_id)} skipped. They stay eligible for later activities.` };
+  }
   const cur = current(ctx);
   if (!cur || (p.turnId && cur.id !== Number(p.turnId))) throw new ApiError(409, 'That turn is no longer current — the screen may be out of date.');
   ctx.db.prepare("UPDATE turns SET status = 'skipped', completed_at = ?, completed_by = ? WHERE id = ?").run(now(), actor.label, cur.id);
@@ -673,6 +693,7 @@ H.timer = (ctx, actor, p) => {
   const secs = p.seconds != null ? int(p.seconds, { min: 5, max: 3600, label: 'Timer length' }) * 1000 : null;
   switch (p.op) {
     case 'start': {
+      if (s.timer_state === 'running' && live() > 0) throw new ApiError(409, 'The timer is already running.');
       if (s.timer_state === 'paused') { upd('running', s.timer_remaining_ms, t, s.timer_duration_ms); break; }
       const d = secs || s.timer_duration_ms;
       upd('running', d, t, d);
@@ -708,21 +729,22 @@ H.timer = (ctx, actor, p) => {
   return { message: 'Timer updated.' };
 };
 
-// 60-Second Challenge: prep time -> "are you ready?" -> speaking timer.
-function requireChallengeSpeaker(ctx) {
+// Prep time -> "are you ready?" -> speaking timer, in every activity with a prep setting.
+function requirePrepSpeaker(ctx) {
   requireLive(ctx);
-  if (ctx.s.current_activity !== 'challenge') throw new ApiError(409, 'Prep time is part of the 60-Second Challenge.');
+  if (!hasPrep(ctx.s.current_activity)) throw new ApiError(409, `${L.title(ctx.s.current_activity)} has no separate prep time.`);
   const cur = current(ctx);
   if (!cur) throw new ApiError(409, 'Call a speaker first.');
+  if (cur.activity === 'challenge' && !cur.topic_id) throw new ApiError(409, 'Give the speaker a topic first.');
   return cur;
 }
 
 H.start_prep = (ctx, actor, p) => {
-  const cur = requireChallengeSpeaker(ctx);
-  if (!cur.topic_id) throw new ApiError(409, 'Give the speaker a topic first.');
+  const cur = requirePrepSpeaker(ctx);
   if (ctx.s.timer_phase === 'speak' && ctx.s.timer_state !== 'idle') throw new ApiError(409, 'The speaking timer has already started.');
-  const cfg = Number(ctx.acts.challenge.config.prepSeconds ?? 60);
-  if (p.seconds == null && !cfg) throw new ApiError(409, 'Prep time is turned off in the 60-Second Challenge settings.');
+  if (ctx.s.timer_phase === 'prep' && (ctx.s.timer_state === 'running' || ctx.s.timer_state === 'paused')) throw new ApiError(409, 'Prep time has already started.');
+  const cfg = Number(ctx.acts[cur.activity].config.prepSeconds) || 0;
+  if (p.seconds == null && !cfg) throw new ApiError(409, `Prep time is turned off in the ${L.title(cur.activity)} settings.`);
   const secs = p.seconds != null ? int(p.seconds, { min: 5, max: 600, label: 'Prep time' }) : cfg;
   const ms = secs * 1000;
   ctx.db.prepare("UPDATE sessions SET timer_state = 'running', timer_duration_ms = ?, timer_remaining_ms = ?, timer_started_at = ?, timer_phase = 'prep', speaker_ready = 0 WHERE id = ?").run(ms, ms, now(), ctx.s.id);
@@ -731,10 +753,9 @@ H.start_prep = (ctx, actor, p) => {
 };
 
 H.start_speaking = (ctx, actor) => {
-  const cur = requireChallengeSpeaker(ctx);
-  if (!cur.topic_id) throw new ApiError(409, 'Give the speaker a topic first.');
-  if (ctx.s.timer_phase === 'speak' && ctx.s.timer_state === 'running') throw new ApiError(409, 'The speaking timer is already running.');
-  const ms = (Number(ctx.acts.challenge.config.timerSeconds) || 60) * 1000;
+  const cur = requirePrepSpeaker(ctx);
+  if (ctx.s.timer_phase === 'speak' && ctx.s.timer_state !== 'idle') throw new ApiError(409, 'The speaking timer has already started.');
+  const ms = (Number(ctx.acts[cur.activity].config.timerSeconds) || 60) * 1000;
   ctx.db.prepare("UPDATE sessions SET timer_state = 'running', timer_duration_ms = ?, timer_remaining_ms = ?, timer_started_at = ?, timer_phase = 'speak', speaker_ready = 0 WHERE id = ?").run(ms, ms, now(), ctx.s.id);
   audit(ctx, actor, 'start_speaking', nameOf(ctx, cur.participant_id));
   return { message: `${nameOf(ctx, cur.participant_id)} is speaking. Timer started.` };
@@ -743,7 +764,7 @@ H.start_speaking = (ctx, actor) => {
 H.speaker_ready = (ctx, actor) => {
   requireLive(ctx);
   const cur = current(ctx);
-  if (ctx.s.current_activity !== 'challenge' || !cur || cur.participant_id !== actor.pid) throw new ApiError(409, 'It isn’t your turn right now.');
+  if (!hasPrep(ctx.s.current_activity) || !cur || cur.participant_id !== actor.pid) throw new ApiError(409, 'It isn’t your turn right now.');
   if (ctx.s.timer_phase !== 'prep') throw new ApiError(409, ctx.s.timer_state === 'running' ? 'Your speaking time has already started.' : 'Your prep time hasn’t started yet.');
   ctx.db.prepare('UPDATE sessions SET speaker_ready = 1 WHERE id = ?').run(ctx.s.id);
   audit(ctx, { label: nameOf(ctx, cur.participant_id) }, 'speaker_ready', `${nameOf(ctx, cur.participant_id)} is ready to speak`);
@@ -857,6 +878,7 @@ H.advance = (ctx, actor, p) => {
   requireLive(ctx);
   const seq = ['lobby', ...ACTIVITY_ORDER, 'wrapup'];
   const cur = ctx.s.current_activity;
+  if (p.from && p.from !== cur) throw new ApiError(409, `The session has already moved to ${L.title(cur)}.`);
   const i = seq.indexOf(cur);
   if (i >= seq.length - 1) throw new ApiError(409, 'This is the last step. Use “End session” to close it.');
   const target = seq[i + 1];
@@ -873,7 +895,8 @@ H.goto_activity = (ctx, actor, p) => {
   const seq = ['lobby', ...ACTIVITY_ORDER, 'wrapup'];
   if (!seq.includes(p.key)) throw new ApiError(400, 'Unknown activity.');
   const cur = ctx.s.current_activity;
-  if (p.key === cur) return { message: 'Already there.' };
+  // Going to the current activity again reopens it after an accidental end.
+  if (p.key === cur && !(ctx.acts[cur] && ctx.acts[cur].status === 'done')) return { message: 'Already there.' };
   const c = current(ctx);
   if (c) throw new ApiError(409, `${nameOf(ctx, c.participant_id)} is still up. Mark them Done or Skip first.`);
   if (ctx.acts[cur] && ctx.acts[cur].status === 'active') {
@@ -899,7 +922,7 @@ H.update_config = (ctx, actor, p) => {
   const changes = [];
   if (inc.target != null) { c.target = int(inc.target, { min: 0, max: 500, label: 'Target' }); changes.push(`target=${c.target}`); }
   if (inc.timerSeconds != null) { c.timerSeconds = int(inc.timerSeconds, { min: 5, max: 3600, label: 'Timer length' }); changes.push(`timer=${c.timerSeconds}s`); }
-  if (inc.prepSeconds != null && act === 'challenge') { c.prepSeconds = int(inc.prepSeconds, { min: 0, max: 600, label: 'Prep time' }); changes.push(`prep=${c.prepSeconds}s`); }
+  if (inc.prepSeconds != null && hasPrep(act)) { c.prepSeconds = int(inc.prepSeconds, { min: 0, max: 600, label: 'Prep time' }); changes.push(`prep=${c.prepSeconds}s`); }
   if (inc.nominationLimit != null && 'nominationLimit' in c) { c.nominationLimit = int(inc.nominationLimit, { min: 1, max: 50, label: 'Nomination limit' }); changes.push(`nominationLimit=${c.nominationLimit}`); }
   if (inc.prompt != null && act === 'story') { c.prompt = cleanText(inc.prompt, 400, 'Prompt'); changes.push('prompt'); }
   if (inc.prompts != null && (act === 'icebreaker' || act === 'final')) {
@@ -924,6 +947,7 @@ H.update_config = (ctx, actor, p) => {
     changes.push('categories');
   }
   saveConfig(ctx, act, c);
+  if (inc.timerSeconds != null && act === ctx.s.current_activity && ctx.s.timer_state === 'idle') resetTimer(ctx, c.timerSeconds);
   const cur = current(ctx);
   if (cur && cur.activity === act && (act === 'story' || ((act === 'icebreaker' || act === 'final') && inc.prompts))) {
     const pr = promptForTurn(ctx, act);
@@ -979,7 +1003,7 @@ H.cohost_create = (ctx, actor, p) => {
 };
 
 H.cohost_revoke = (ctx, actor) => {
-  ctx.db.prepare('UPDATE sessions SET cohost_hash = NULL, cohost_name = NULL, cohost_can_advance = 0 WHERE id = ?').run(ctx.s.id);
+  ctx.db.prepare('UPDATE sessions SET cohost_hash = NULL, cohost_name = NULL WHERE id = ?').run(ctx.s.id);
   audit(ctx, actor, 'cohost_revoked', '');
   return { message: 'Co-host access removed.' };
 };
@@ -1047,29 +1071,7 @@ H.score_set = (ctx, actor, p) => {
   return { message: `Scores saved for ${person.name}.` };
 };
 
-H.winner_add = (ctx, actor, p) => {
-  const person = requireParticipant(ctx, p.participantId);
-  try {
-    ctx.db.prepare('INSERT INTO winners (session_id, participant_id, note, created_at) VALUES (?, ?, ?, ?)').run(ctx.s.id, person.id, p.note ? String(p.note).slice(0, 200) : null, now());
-  } catch (e) {
-    if (/UNIQUE/.test(e.message)) throw new ApiError(409, `${person.name} is already recorded as a winner.`);
-    throw e;
-  }
-  audit(ctx, actor, 'winner_add', person.name);
-  return { message: `${person.name} recorded as a winner.` };
-};
-
-H.winner_remove = (ctx, actor, p) => {
-  ctx.db.prepare('DELETE FROM winners WHERE session_id = ? AND participant_id = ?').run(ctx.s.id, Number(p.participantId));
-  audit(ctx, actor, 'winner_remove', nameOf(ctx, Number(p.participantId)));
-  return { message: 'Winner removed.' };
-};
-
-H.show_winners = (ctx, actor, p) => {
-  ctx.db.prepare('UPDATE sessions SET show_winners = ? WHERE id = ?').run(p.show ? 1 : 0, ctx.s.id);
-  if (p.show) setFlash(ctx, 'And the winners are… 🏆', null, 'celebrate');
-  return { message: p.show ? 'Winners shown on screen.' : 'Winners hidden.' };
-};
+Object.assign(H, results.handlers);
 
 // ---- session creation / join -------------------------------------------------------
 

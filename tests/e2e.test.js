@@ -123,7 +123,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     await step('Host starts Icebreakers → Presentation updates without reload', async () => {
       await click(host, 'Start Icebreakers →');
       await present.waitForSelector('.pr-top h1:has-text("Icebreakers")');
-      await present.waitForSelector('.pr-prompt:has-text("If your personality were a food")');
+      await present.waitForSelector('.pr-prompt:has-text("A new prompt appears when")');
       await students.Aarav.waitForSelector('button:has-text("I’ll go!")');
     });
 
@@ -166,7 +166,7 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     await step('Undo an accidental Done from the dashboard (audited)', async () => {
       await host.click('#tab-run li:has-text("Aarav") >> button:has-text("Undo")');
       await click(host, 'Yes');
-      await present.waitForSelector('.pr-speaker .label:has-text("Now speaking") >> xpath=.. >> .who:has-text("Aarav")');
+      await present.waitForSelector('.pr-speaker .label:has-text("Up now") >> xpath=.. >> .who:has-text("Aarav")');
       let s = await hostState();
       assert.deepEqual(s.participants.find((p) => p.name === 'Aarav').spoke, {});
       assert.ok(s.audit.some((x) => x.action === 'undo_turn'));
@@ -189,25 +189,50 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await api('next_speaker');
       await api('mark_skip');
       await host.click('button:has-text("End Icebreakers")');
-      await present.waitForSelector('.flash:has-text("You showed up. Now you get to decide who goes next.")');
-      await shot(present, '08-present-celebration');
-      await click(host, 'Review groups →');
-      await host.waitForSelector('text=Nominator groups');
+      await confirmIfAsked();
+      await present.waitForSelector('.pr-break .say:has-text("That was fun!")');
+      await shot(present, '08-present-intermission');
+      await cohost.waitForSelector('.coach:has-text("Activity ended, awaiting winners")');
       const g = (await hostState()).groups;
       const members = [...g.A, ...g.B].map((m) => m.name).sort();
       assert.deepEqual(members, ['Aarav', 'Bea', 'Chen']);
       assert.equal(g.A.length, 2);
       assert.equal(g.B.length, 1);
-      await host.click('button:has-text("✓ Confirm groups")');
-      await host.waitForSelector('#tabsbar button.on:has-text("Run")'); // returns to Run after confirming
+      await host.click('#tab-run button:has-text("✓ Confirm groups")');
+      await host.waitForSelector('#tab-run .pill:has-text("Confirmed")');
       assert.equal((await hostState()).groupsConfirmed, true);
       await shot(host, '09-host-groups');
+    });
+
+    await step('Winners: host submits, the screen waits, co-host presents', async () => {
+      await host.click('.win-picks button:has-text("Bea")');
+      await host.click('button:has-text("Add another name")');
+      await host.fill('input[aria-label="Winner 2"]', 'Guest Star');
+      await host.reload(); // unsent names survive a refresh
+      await host.waitForSelector('input[aria-label="Winner 2"]');
+      assert.equal(await host.inputValue('input[aria-label="Winner 2"]'), 'Guest Star');
+      assert.equal(await cohost.locator('button:has-text("Present winners")').count(), 0);
+      await cohost.click('button:has-text("Skip countdown")');
+      await host.click('button:has-text("Submit winners")');
+      await cohost.waitForSelector('.coach:has-text("Winner list received, ready to announce")');
+      await cohost.waitForSelector('.win-list li:has-text("Guest Star")');
+      assert.equal(await present.locator('text=Guest Star').count(), 0, 'not on screen yet');
+      await present.waitForSelector('.say:has-text("being finalised")');
+      await present.reload();
+      await present.waitForSelector('.say:has-text("being finalised")');
+      await cohost.click('.coach button:has-text("Present winners")');
+      await present.waitForSelector('.pr-win li:has-text("Guest Star")');
+      await present.waitForSelector('.pr-win li:has-text("Bea")');
+      await students.Aarav.waitForSelector('.p-winners:has-text("Bea")');
+      await shot(present, '09b-present-winners');
+      await present.reload();
+      await present.waitForSelector('.pr-win li:has-text("Bea")');
     });
 
     let groupA;
     let groupB;
     await step('Story Chain: only Group A sees nominations; nomination by UI', async () => {
-      await click(host, 'Next: Story Chain →');
+      await click(host, 'Continue to Story Chain →');
       await present.waitForSelector('.pr-top h1:has-text("Story Chain")', { timeout: 12000 });
       const g = (await hostState()).groups;
       groupA = g.A.map((m) => m.name);
@@ -242,29 +267,29 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await cohost.click('button:has-text("▶ Call Dana")');
       await present.waitForSelector('.pr-speaker .who:has-text("Dana")');
       await host.click('#tab-run button:has-text("▶ Start 60s")');
-      await present.waitForSelector('.pr-timer');
+      await present.waitForSelector('.pr-clock.on');
       await host.waitForTimeout(2200);
       const read = async (p, sel) => {
         const t = await p.textContent(sel);
         const [m, s] = t.trim().split(':').map(Number);
         return m * 60 + s;
       };
-      const [h, c, pr] = await Promise.all([read(host, '.js-timer'), read(cohost, '.js-timer'), read(present, '.js-digits')]);
+      const [h, c, pr] = await Promise.all([read(host, '[data-clock="speak"] .js-timer'), read(cohost, '[data-clock="speak"] .js-timer'), read(present, '.js-time')]);
       assert.ok(h <= 58 && h >= 55, `host ${h}`);
       assert.ok(Math.abs(h - c) <= 1 && Math.abs(h - pr) <= 1, `host ${h} cohost ${c} present ${pr}`);
       await present.reload();
       await cohost.reload();
-      await present.waitForSelector('.js-digits');
+      await present.waitForSelector('.js-time');
       await cohost.waitForSelector('.js-timer');
       await present.waitForTimeout(400);
-      const [h2, c2, p2] = await Promise.all([read(host, '.js-timer'), read(cohost, '.js-timer'), read(present, '.js-digits')]);
+      const [h2, c2, p2] = await Promise.all([read(host, '[data-clock="speak"] .js-timer'), read(cohost, '[data-clock="speak"] .js-timer'), read(present, '.js-time')]);
       assert.ok(p2 <= h && p2 < 60, `after reload presentation shows ${p2}, not a restarted timer`);
       assert.ok(Math.abs(h2 - p2) <= 1 && Math.abs(h2 - c2) <= 1, `host ${h2} cohost ${c2} present ${p2}`);
       // Pause: identical frozen values everywhere
       await cohost.click('button:has-text("⏸ Pause")');
-      await present.waitForSelector('.js-tlabel:has-text("Paused")');
+      await present.waitForSelector('.js-state:has-text("Paused")');
       await host.waitForTimeout(300);
-      const [h3, p3] = await Promise.all([read(host, '.js-timer'), read(present, '.js-digits')]);
+      const [h3, p3] = await Promise.all([read(host, '[data-clock="speak"] .js-timer'), read(present, '.js-time')]);
       assert.equal(h3, p3);
       await shot(present, '13-present-timer');
       await host.click('button:has-text("✓ Done")');
@@ -272,7 +297,10 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     });
 
     await step('60-Second Challenge: Story Chain speaker is ineligible; Group B nominates; topic + judging', async () => {
-      await click(host, 'Next: 60-Second Challenge →');
+      await host.click('#flow button:has-text("End Story Chain")');
+      await confirmIfAsked();
+      await present.waitForSelector('.pr-break');
+      await click(host, 'Continue to 60-Second Challenge →');
       await confirmIfAsked();
       await present.waitForSelector('.pr-top h1:has-text("60-Second Challenge")');
       const b = students[groupB[0]];
@@ -285,10 +313,14 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await host.click('button:has-text("▶ Call Eli")');
       await host.click('button:has-text("🎲 Random topic")');
       await present.waitForSelector('.pr-prompt .cat:has-text("Your topic ·")');
-      await host.click('#tab-run button:has-text("▶ Start 60s")');
-      await present.waitForSelector('.pr-timer');
-      await host.click('#tab-run button:has-text("■ End")');
-      await present.waitForSelector('.js-tlabel:has-text("Time!")');
+      await host.click('#tab-run button:has-text("▶ Start 45s prep")');
+      await present.waitForSelector('[data-clock="prep"].on');
+      await present.waitForSelector('[data-clock="speak"].waiting');
+      await host.click('#tab-run button:has-text("▶ Start speaking")');
+      await present.waitForSelector('[data-clock="speak"].on');
+      await present.waitForSelector('[data-clock="prep"].finished');
+      await host.click('#tab-run button:has-text("■ End time")');
+      await present.waitForSelector('.js-state:has-text("Time’s up")');
       await host.waitForSelector('.coach:has-text("Time’s up! Did Eli speak?")');
       // Not auto-marked done
       assert.equal(((await hostState()).current || {}).name, 'Eli');
@@ -306,7 +338,10 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
     });
 
     await step('Final Round lists everyone who has not actually spoken', async () => {
-      await click(host, 'Next: Final Round →');
+      await host.click('#flow button:has-text("End 60-Second Challenge")');
+      await confirmIfAsked();
+      await present.waitForSelector('.pr-break');
+      await click(host, 'Continue to Final Round →');
       await confirmIfAsked();
       await present.waitForSelector('.pr-top h1:has-text("Final Round")');
       const s = await hostState();

@@ -115,10 +115,10 @@
     const spokeHere = me.spoke.includes(act);
     if (me.availability !== 'present') {
       h += `<div class="card p-status"><div class="big">You’re marked ${esc(me.availability)}</div><p class="muted">If you’re here, let the host or co-host know in the Meet chat.</p></div>`;
-    } else if (t && t.status === 'current' && act === 'challenge') {
-      // 60-Second Challenge: topic -> prep time -> "are you ready?" -> speaking.
+    } else if (t && t.status === 'current' && act !== 'story') {
+      // Topic or prompt -> prep time -> "are you ready?" -> speaking.
       const tm = S.timer;
-      const topic = S.current && S.current.topic ? S.current.topic.text : null;
+      const topic = S.current ? (act === 'challenge' ? S.current.topic && S.current.topic.text : S.current.prompt) : null;
       const topicBox = topic ? `<div class="stage-prompt" style="margin:0.7rem 0;color:var(--ink)">${esc(topic)}</div>` : '';
       const over = (tm.state === 'running' && SS.timerRemaining(tm) <= 0) || tm.state === 'ended';
       if (!topic) {
@@ -128,12 +128,12 @@
           <div>Plan three things: <b>your point</b>, <b>an example</b>, <b>a wrap-up</b>.</div>
           ${tm.speakerReady ? '<div class="pill pill-ok" style="margin-top:0.8rem">✓ The host knows you’re ready</div>' : '<button class="btn btn-lg btn-block" style="margin-top:0.8rem;background:#fff;color:var(--ink)" data-a="speaker_ready">✋ I’m ready</button>'}</div>`;
       } else if (tm.state === 'idle') {
-        h += `<div class="card p-status you-up"><div style="font-size:2.2rem">🎤</div><div class="big">You’re up! Here’s your topic</div>${topicBox}<div>Your prep time starts in a moment.</div></div>`;
+        h += `<div class="card p-status you-up"><div style="font-size:2.2rem">🎤</div><div class="big">You’re up! Here’s your ${act === 'challenge' ? 'topic' : 'prompt'}</div>${topicBox}<div>${tm.prepMs ? 'Your prep time starts in a moment.' : 'Unmute in Meet and go when the host says so.'}</div></div>`;
       } else {
         h += `<div class="card p-status you-up"><div style="font-size:2.5rem">🎤</div><div class="big">${over ? 'Time!' : 'Go! You’re speaking'}</div>${topicBox}<div>Unmute in Meet. <span class="js-prep"></span></div></div>`;
       }
     } else if (t && t.status === 'current') {
-      h += `<div class="card p-status you-up"><div style="font-size:2.5rem">🎤</div><div class="big">You’re up!</div><div>Unmute in Meet and go for it.</div></div>`;
+      h += `<div class="card p-status you-up"><div style="font-size:2.5rem">🎤</div><div class="big">You’re up! ${esc(S.story.title)}</div><div>${esc(S.story.text)}</div><div style="margin-top:0.6rem">You have ${S.timer.speakMs / 1000} seconds to think and speak. <b class="js-prep"></b></div></div>`;
     } else if (t && t.status === 'queued') {
       h += `<div class="card p-status soon"><div class="big">${t.position <= 2 ? 'Your turn is coming up!' : 'You’re in the queue'}</div><div>Position <b>#${t.position}</b>. Get ready to unmute in Meet.</div></div>`;
     } else if (spokeHere) {
@@ -145,11 +145,15 @@
     }
 
     // Prompt + current speaker
-    if (act !== 'lobby' && act !== 'wrapup') {
+    if (S.results) {
+      h += S.results.state === 'presented'
+        ? `<div class="card center"><h2>${S.results.winners.length === 1 ? 'Our winner' : 'Our winners'}</h2><p class="p-winners">${S.results.winners.map(esc).join('<br>')}</p></div>`
+        : '<div class="card center"><h2>Time to decide our winners!</h2><p class="muted">Who stood out? Share your guesses in the Meet chat.</p></div>';
+    } else if (act !== 'lobby' && act !== 'wrapup') {
       const prompt = S.current && S.current.topic ? S.current.topic.text : a.prompt;
       const label = act === 'challenge' ? 'Topic' : 'Prompt';
-      h += `<div class="card">${prompt ? `<small class="muted"><b>${label}</b>${a.topicCategory && act === 'challenge' ? ` · ${esc(a.topicCategory)}` : ''}</small><div class="stage-prompt" style="margin-top:0.3rem">${esc(prompt)}</div>` : act === 'challenge' ? '<p class="muted" style="margin:0">The topic will appear here when the next speaker starts.</p>' : ''}
-        ${S.current ? `<p style="margin:0.5rem 0 0">${act === 'challenge' && S.timer.phase === 'prep' ? '📝 Preparing' : '🎙️ Now speaking'}: <b>${esc(S.current.name)}</b> <span class="js-ptimer muted"></span></p>` : ''}</div>`;
+      h += `<div class="card">${prompt ? `<small class="muted"><b>${label}</b>${a.topicCategory && act === 'challenge' ? ` · ${esc(a.topicCategory)}` : ''}</small><div class="stage-prompt" style="margin-top:0.3rem">${esc(prompt)}</div>` : act === 'challenge' || a.promptHidden ? `<p class="muted" style="margin:0">The ${act === 'challenge' ? 'topic' : 'prompt'} appears here when the next speaker is called.</p>` : ''}
+        ${S.current ? `<p style="margin:0.5rem 0 0">${S.timer.phase === 'prep' ? '📝 Preparing' : '🎙️ Now speaking'}: <b>${esc(S.current.name)}</b> <span class="js-ptimer muted"></span></p>` : ''}</div>`;
       if (a.tips && a.tips.length) h += `<div class="card tips-card"><div class="tips-h">💡 Quick tips</div><ul>${a.tips.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
     } else if (act === 'lobby') {
       h += '<div class="card center"><div style="font-size:2.5rem">⏳</div><div class="big" style="font-family:var(--display);font-size:1.3rem">You’re in! We’ll start soon.</div><p class="muted">Keep this page open. It updates by itself.</p></div>';
@@ -162,7 +166,7 @@
       if (me.volunteer === 'pending') {
         h += `<div class="card center"><div class="big" style="font-family:var(--display);font-size:1.3rem">🙋 You’re on the volunteer list!</div><p class="muted">The host will pick from the list. You’ll see it here when you’re up.</p><button class="btn btn-sm btn-ghost" data-a="withdraw_volunteer">Take me off the list</button></div>`;
       } else if (me.canVolunteer.ok) {
-        h += `<div class="card center"><p style="margin-top:0">Want to answer this one?</p><button class="btn btn-primary btn-lg btn-block" data-a="volunteer">🙋 I’ll go!</button></div>`;
+        h += `<div class="card center"><p style="margin-top:0">Want to go next?</p><button class="btn btn-primary btn-lg btn-block" data-a="volunteer">🙋 I’ll go!</button></div>`;
       } else if (me.canVolunteer.reason && !(t && ['queued', 'current'].includes(t.status)) && !spokeHere) {
         h += `<div class="card"><p class="muted" style="margin:0">${esc(me.canVolunteer.reason)}</p></div>`;
       }
@@ -190,7 +194,7 @@
     }
 
     // Public queue / approved
-    if (['icebreaker', 'story', 'challenge', 'final'].includes(act)) {
+    if (['icebreaker', 'story', 'challenge', 'final'].includes(act) && !S.results) {
       const q = S.queue;
       h += `<div class="card"><h2>Up next</h2>${q.length ? `<ol class="list">${q.slice(0, 8).map((x) => `<li><span class="name">${esc(x.name)}${x.participantId === me.id ? ' (you)' : ''}</span></li>`).join('')}</ol>${q.length > 8 ? `<small class="muted">+${q.length - 8} more</small>` : ''}` : '<p class="empty">Nobody in the queue right now.</p>'}
         ${S.approved.length ? `<h3 style="margin-top:0.7rem">Approved nominations</h3><div class="row">${S.approved.map((n) => `<span class="pill pill-a">${esc(n)}</span>`).join('')}</div>` : ''}
