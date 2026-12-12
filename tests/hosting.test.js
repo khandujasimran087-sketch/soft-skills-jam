@@ -488,6 +488,48 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     assert.equal(pub.currentActivity, 'wrapup');
   });
 
+  await test('Two people nominate the same person (no-approval mode): one wins, the other keeps their nomination', async () => {
+    const r = await req('POST', '/api/sessions', { title: 'SameNom' });
+    CODE = r.body.code;
+    host = r.body.hostToken;
+    const kids = Array.from({ length: 10 }, (_, i) => `SameNom ${i + 1}`);
+    for (const k of kids) {
+      const j = await req('POST', `/api/s/${CODE}/join`, { name: k });
+      P[k] = { token: j.body.token, id: j.body.participantId };
+    }
+    cohost = (await act(host, 'cohost_create', { name: 'Co' })).body.cohostToken;
+    await act(cohost, 'advance');
+    for (const k of kids.slice(0, 6)) await speak(k);
+    await act(cohost, 'end_activity', { force: true });
+    await act(cohost, 'groups_confirm');
+    await act(host, 'winners_submit', { entries: [{ participantId: pid(kids[0]) }] });
+    await act(cohost, 'winners_present');
+    await act(cohost, 'advance');
+    const A = (await state(cohost)).groups.A.map((m) => m.id);
+    const tok = (id) => Object.values(P).find((x) => x.id === id).token;
+    const target = pid(kids[7]);
+    // Both tap at the same moment.
+    const [r1, r2] = await Promise.all([act(tok(A[0]), 'nominate', { nomineeId: target }), act(tok(A[1]), 'nominate', { nomineeId: target })]);
+    const codes = [r1.status, r2.status].sort();
+    assert.deepEqual(codes, [200, 409], `one success, one refusal: ${JSON.stringify([r1.body, r2.body])}`);
+    const loser = r1.status === 409 ? A[0] : A[1];
+    const lostMsg = (r1.status === 409 ? r1 : r2).body.error;
+    assert.match(lostMsg, /already/i, lostMsg);
+    let cs = await state(cohost);
+    assert.equal(cs.queue.filter((q) => q.participantId === target).length, 1, 'queued once');
+    assert.equal(cs.nominations.filter((n) => n.nomineeId === target).length, 1, 'one nomination recorded');
+    // The person who lost the race still has their nomination and sees who's taken.
+    const pv = await state(tok(loser));
+    assert.equal(pv.me.canNominate.ok, true, 'their nomination is not used up');
+    const shown = pv.me.nominees.find((x) => x.id === target);
+    assert.equal(shown.ok, false);
+    assert.equal((await act(tok(loser), 'nominate', { nomineeId: pid(kids[8]) })).status, 200, 'they can pick someone else');
+    cs = await state(cohost);
+    assert.equal(cs.queue.length, 2);
+    assert.match(lostMsg, /Someone already nominated .*Your nomination is still free/);
+    assert.equal(shown.reason, 'Already nominated');
+  });
+
   await stopServer();
   const failed = results.filter((r) => !r[0]);
   console.log(`\n${results.length - failed.length}/${results.length} hosting tests passed`);

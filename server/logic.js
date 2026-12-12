@@ -573,7 +573,7 @@ function participantView(ctx, pid) {
         .map((x) => {
           const e = eligibility(ctx, x.id, act, { forNomination: true });
           // Who asked to only listen is private: classmates just see "not available".
-          return { id: x.id, name: x.name, ok: e.ok, reason: e.code === 'listening' ? 'Not available right now' : e.reason || null };
+          return { id: x.id, name: x.name, ok: e.ok, reason: e.code === 'listening' ? 'Not available right now' : e.code === 'queued' || e.code === 'nominated' ? 'Already nominated' : e.reason || null };
         });
     }
   }

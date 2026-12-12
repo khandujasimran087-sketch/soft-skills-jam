@@ -360,11 +360,12 @@ H.nominate = (ctx, actor, p) => {
   if (nomineeId === actor.pid) throw new ApiError(409, 'You can’t nominate yourself.');
   requireParticipant(ctx, nomineeId);
   const el = L.eligibility(ctx, nomineeId, act, { forNomination: true });
+  if (!el.ok && (el.code === 'queued' || el.code === 'nominated')) throw new ApiError(409, `Someone already nominated ${nameOf(ctx, nomineeId)}. Please pick someone else. Your nomination is still free.`, { reason: el.reason });
   if (!el.ok) throw new ApiError(409, `This participant is no longer eligible for this activity (${lowerFirst(el.reason)}).`, { reason: el.reason });
   try {
     ctx.db.prepare("INSERT INTO nominations (session_id, activity, nominator_id, nominee_id, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)").run(ctx.s.id, act, actor.pid, nomineeId, now());
   } catch (e) {
-    if (/UNIQUE/.test(e.message)) throw new ApiError(409, `${nameOf(ctx, nomineeId)} has already been nominated.`);
+    if (/UNIQUE/.test(e.message)) throw new ApiError(409, `Someone already nominated ${nameOf(ctx, nomineeId)}. Please pick someone else. Your nomination is still free.`);
     throw e;
   }
   // Default: nominations go straight into the queue. The host can turn on manual approval per activity.
