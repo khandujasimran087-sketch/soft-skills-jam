@@ -121,6 +121,8 @@ async function test(name, fn) {
     const r = await act(host, 'cohost_create', { name: 'Asha' });
     assert.equal(r.status, 200);
     cohost = r.body.cohostToken;
+    // These tests cover the optional "approve each nomination" mode (the default is no approval).
+    for (const activity of ['story', 'challenge']) assert.equal((await act(host, 'update_config', { activity, config: { approveNominations: true } })).status, 200);
     const s = await state(cohost);
     assert.equal(s.role, 'cohost');
     assert.equal(s.judging, undefined, 'judging is host-only');

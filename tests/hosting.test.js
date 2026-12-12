@@ -341,10 +341,9 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     let hs = await state(host);
     assert.equal(hs.groups.A.length, 3, '4 speakers → 3 in A');
     assert.equal(hs.groups.B.length, 1, '… and 1 in B');
-    assert.equal((await act(cohost, 'groups_fill')).status, 403, 'only the host changes groups');
     assert.equal((await act(host, 'set_listening', { participantId: pid(few[8]), listening: true })).status, 200);
     assert.equal((await act(host, 'groups_set', { participantId: pid(few[8]), group: 'A' })).status, 409, 'listening people can’t nominate');
-    const f = await act(host, 'groups_fill');
+    const f = await act(cohost, 'groups_fill'); // the co-host can review and fill groups too
     assert.equal(f.status, 200, JSON.stringify(f.body));
     hs = await state(host);
     // 4 speakers + 4 available non-speakers = 8, split 10:5 → 5 + 3
@@ -352,7 +351,7 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     assert.equal(hs.groups.B.length, 3);
     assert.ok(![...hs.groups.A, ...hs.groups.B].some((m) => m.id === pid(few[8])));
     assert.equal((await act(host, 'groups_fill')).status, 409, 'nobody left to add');
-    assert.equal((await act(host, 'groups_confirm')).status, 200);
+    assert.equal((await act(cohost, 'groups_confirm')).status, 200, 'co-host confirms the groups');
     await act(host, 'winners_submit', { entries: [{ participantId: pid(few[0]) }] });
     await act(cohost, 'winners_present');
     await act(cohost, 'advance');
@@ -362,6 +361,20 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     const target = few.slice(4, 8).map(pid).find((id) => id !== nomA);
     const n = await act(tok, 'nominate', { nomineeId: target });
     assert.equal(n.status, 200, JSON.stringify(n.body));
+    // No approval step by default: the nominee goes straight into the queue.
+    let cs = await state(cohost);
+    assert.ok(cs.queue.some((q) => q.participantId === target), 'nominee is queued straight away');
+    assert.equal(cs.nominations.find((x) => x.nomineeId === target).status, 'approved');
+    assert.match(n.body.message, /in the queue/);
+    // With manual approval switched on, nominations wait for the co-host.
+    assert.equal((await act(host, 'update_config', { activity: 'story', config: { approveNominations: true } })).status, 200);
+    const nomB = hs.groups.A.map((m) => m.id).find((id) => id !== nomA);
+    const t2 = few.slice(4, 8).map(pid).find((id) => id !== nomA && id !== target && id !== nomB);
+    const n2 = await act(Object.values(P).find((x) => x.id === nomB).token, 'nominate', { nomineeId: t2 });
+    assert.equal(n2.status, 200, JSON.stringify(n2.body));
+    cs = await state(cohost);
+    assert.ok(!cs.queue.some((q) => q.participantId === t2), 'waits for approval when switched on');
+    assert.equal((await act(cohost, 'approve_nomination', { id: cs.nominations.find((x) => x.nomineeId === t2).id })).status, 200);
     // Nobody nominating? Staff can still pick at random.
     assert.equal((await act(cohost, 'random_pick', { pool: 'everyone' })).status, 200);
   });

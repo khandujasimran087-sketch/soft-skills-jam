@@ -62,11 +62,11 @@ const PERMISSIONS = {
   cohost_create: HOST,
   cohost_revoke: HOST,
   cohost_permissions: HOST,
-  groups_shuffle: HOST,
-  groups_set: HOST,
-  groups_fill: HOST,
-  groups_confirm: HOST,
-  groups_unconfirm: HOST,
+  groups_shuffle: STAFF, // co-host can review and confirm groups too
+  groups_set: STAFF, // co-host can review and confirm groups too
+  groups_fill: STAFF, // co-host can review and confirm groups too
+  groups_confirm: STAFF, // co-host can review and confirm groups too
+  groups_unconfirm: STAFF, // co-host can review and confirm groups too
   topic_save: HOST,
   topic_delete: HOST,
   judging_update: HOST,
@@ -362,6 +362,14 @@ H.nominate = (ctx, actor, p) => {
   } catch (e) {
     if (/UNIQUE/.test(e.message)) throw new ApiError(409, `${nameOf(ctx, nomineeId)} has already been nominated.`);
     throw e;
+  }
+  // Default: nominations go straight into the queue. The host can turn on manual approval per activity.
+  if (!ctx.acts[act].config.approveNominations) {
+    const n = ctx.db.prepare("SELECT id FROM nominations WHERE session_id = ? AND activity = ? AND nominator_id = ? AND nominee_id = ? AND status = 'pending'").get(ctx.s.id, act, actor.pid, nomineeId);
+    ctx.db.prepare("UPDATE nominations SET status = 'approved', decided_at = ?, decided_by = 'auto' WHERE id = ?").run(now(), n.id);
+    queueParticipant(ctx, act, nomineeId, 'nomination', actor, false);
+    audit(ctx, actor, 'nomination_queued', `${nameOf(ctx, nomineeId)} (nominated by ${nameOf(ctx, actor.pid)})`);
+    return { message: `You nominated ${nameOf(ctx, nomineeId)}. They’re in the queue!` };
   }
   return { message: 'Your nomination has been submitted.' };
 };
@@ -942,6 +950,7 @@ H.update_config = (ctx, actor, p) => {
   if (inc.timerSeconds != null) { c.timerSeconds = int(inc.timerSeconds, { min: 5, max: 3600, label: 'Timer length' }); changes.push(`timer=${c.timerSeconds}s`); }
   if (inc.prepSeconds != null) { c.prepSeconds = int(inc.prepSeconds, { min: 0, max: 600, label: 'Prep time' }); changes.push(`prep=${c.prepSeconds}s`); }
   if (inc.nominationLimit != null && 'nominationLimit' in c) { c.nominationLimit = int(inc.nominationLimit, { min: 1, max: 50, label: 'Nomination limit' }); changes.push(`nominationLimit=${c.nominationLimit}`); }
+  if (inc.approveNominations != null && (act === 'story' || act === 'challenge')) { c.approveNominations = !!inc.approveNominations; changes.push(`approveNominations=${c.approveNominations}`); }
   if (inc.prompt != null && act === 'story') { c.prompt = cleanText(inc.prompt, 400, 'Prompt'); changes.push('prompt'); }
   if (inc.prompts != null && (act === 'icebreaker' || act === 'final')) {
     c.prompts = prompts(inc.prompts);

@@ -124,3 +124,11 @@
 .alt-actions small { opacity: 0.7; font-size: 0.78rem; }
 .speaker .alt-actions .btn-ghost { color: #fff; border-color: rgba(255,255,255,0.3); }
 .speaker .alt-actions small { color: #fff; opacity: 0.75; }
+
+/* Nominations: nominating group (who has / hasn't nominated) beside the nominations */
+.nom-split { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; }
+.nom-col h3 { font-size: 0.95rem; margin: 0 0 0.4rem; display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.nom-group li.nom-no .name { font-weight: 600; }
+.nom-group li.nom-yes { opacity: 0.75; }
+@media (max-width: 700px) { .nom-split { grid-template-columns: 1fr; } }
+.nom-group li { padding-top: 0.3rem; padding-bottom: 0.3rem; }

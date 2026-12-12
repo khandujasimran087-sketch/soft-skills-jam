@@ -190,7 +190,7 @@
           <div>${list.map((n) => `<div class="nominee ${n.ok ? '' : 'off'}"><div><div class="nm"><b>${esc(n.name)}</b></div>${n.ok ? '' : `<div class="why">${esc(n.reason)}</div>`}</div>${n.ok ? `<button class="btn btn-sm btn-purple" data-a="nominate" data-p='${JSON.stringify({ nomineeId: n.id })}'>Nominate</button>` : ''}</div>`).join('') || '<p class="empty">No matches.</p>'}</div>`;
       }
       if (mine.length) {
-        const label = { pending: '⏳ Waiting for review', approved: '✅ Approved', rejected: '✕ Not approved', withdrawn: 'Withdrawn', expired: 'Closed' };
+        const label = { pending: '⏳ Waiting for review', approved: '✅ In the queue', rejected: '✕ Not approved', withdrawn: 'Withdrawn', expired: 'Closed' };
         h += `<h3 style="margin-top:1rem">Your nominations</h3><ul class="list">${mine.map((n) => `<li><span class="name">${esc(n.nominee)}${n.reason && n.status === 'rejected' ? `<br><small class="muted">${esc(n.reason)}</small>` : ''}</span><span class="pill ${n.status === 'approved' ? 'pill-ok' : n.status === 'rejected' ? 'pill-bad' : ''}">${label[n.status]}</span>${n.status === 'pending' ? `<button class="btn btn-xs btn-ghost" data-a="withdraw_nomination" data-p='${JSON.stringify({ id: n.id })}'>Withdraw</button>` : ''}</li>`).join('')}</ul>`;
       }
       h += '</div>';

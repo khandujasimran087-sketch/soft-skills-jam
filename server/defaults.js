@@ -165,9 +165,9 @@ function defaultConfig(key) {
         groupBSize: 5,
       };
     case 'story':
-      return { target: 10, prompt: STORY_PROMPT, nominationLimit: 1, timerSeconds: 60, prepSeconds: 0 };
+      return { target: 10, prompt: STORY_PROMPT, nominationLimit: 1, approveNominations: false, timerSeconds: 60, prepSeconds: 0 };
     case 'challenge':
-      return { target: 5, nominationLimit: 1, timerSeconds: 60, prepSeconds: 60, categories: Object.keys(TOPICS), currentTopicId: null };
+      return { target: 5, nominationLimit: 1, approveNominations: false, timerSeconds: 60, prepSeconds: 60, categories: Object.keys(TOPICS), currentTopicId: null };
     case 'final':
       return { target: 0, prompts: FINAL_PROMPTS.slice(), currentPrompt: 0, prepSeconds: 30, timerSeconds: 60 };
     default:

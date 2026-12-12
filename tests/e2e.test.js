@@ -94,6 +94,8 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await host.waitForSelector('.hbar-meta .code:has-text("' + CODE + '")');
       hostToken = await host.evaluate((c) => localStorage.getItem(`ss:${c}:host`), CODE);
       assert.ok(hostToken);
+      // This walkthrough covers the optional "approve each nomination" mode (the default is no approval).
+      for (const activity of ['story', 'challenge']) await api('update_config', { activity, config: { approveNominations: true } });
       assert.ok(!host.url().includes('#k='), 'token removed from address bar');
       await shot(host, '01-host-lobby');
     });
