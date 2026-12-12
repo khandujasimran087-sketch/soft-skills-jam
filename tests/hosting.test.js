@@ -429,6 +429,31 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     assert.equal((await act(cohost, 'queue_fill', { count: 3 })).status, 409, 'activity has ended');
   });
 
+  await test('Gathering 15 first: “Accept all” takes volunteers in tap order, never more than the open spots', async () => {
+    const r = await req('POST', '/api/sessions', { title: 'Gather' });
+    CODE = r.body.code;
+    host = r.body.hostToken;
+    const kids = Array.from({ length: 20 }, (_, i) => `Gather ${i + 1}`);
+    for (const n of kids) {
+      const j = await req('POST', `/api/s/${CODE}/join`, { name: n });
+      P[n] = { token: j.body.token, id: j.body.participantId };
+    }
+    cohost = (await act(host, 'cohost_create', { name: 'Co' })).body.cohostToken;
+    await act(cohost, 'advance');
+    assert.equal((await act(cohost, 'accept_all_volunteers')).status, 409, 'nobody waiting yet');
+    for (const n of kids.slice(0, 12)) assert.equal((await act(P[n].token, 'volunteer')).status, 200);
+    assert.equal((await act(cohost, 'accept_all_volunteers')).status, 200);
+    let cs = await state(cohost);
+    assert.deepEqual(cs.queue.map((q) => q.participantId), kids.slice(0, 12).map(pid), 'tap order kept');
+    // 4 more volunteer but only 3 spots are open: the first 3 get in, the 4th is told it's full.
+    for (const n of kids.slice(12, 15)) assert.equal((await act(P[n].token, 'volunteer')).status, 200);
+    assert.equal((await act(P[kids[15]].token, 'volunteer')).status, 409, 'full once 15 are taken');
+    assert.equal((await act(cohost, 'accept_all_volunteers')).status, 200);
+    cs = await state(cohost);
+    assert.equal(cs.queue.length, 15);
+    assert.equal(cs.slots.full, true);
+  });
+
   await stopServer();
   const failed = results.filter((r) => !r[0]);
   console.log(`\n${results.length - failed.length}/${results.length} hosting tests passed`);

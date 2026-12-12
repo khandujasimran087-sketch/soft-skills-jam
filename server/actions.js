@@ -22,6 +22,7 @@ const PERMISSIONS = {
   speaker_ready: PARTICIPANT,
   // host + co-host (live operations)
   accept_volunteer: STAFF,
+  accept_all_volunteers: STAFF,
   decline_volunteer: STAFF,
   assign_speaker: STAFF,
   random_pick: STAFF,
@@ -392,6 +393,25 @@ H.accept_volunteer = (ctx, actor, p) => {
   queueParticipant(ctx, act, v.participant_id, 'volunteer', actor, false);
   audit(ctx, actor, 'accept_volunteer', nameOf(ctx, v.participant_id));
   return { message: `${nameOf(ctx, v.participant_id)} added to the queue.` };
+};
+
+// Gathering speakers for Icebreakers: accept the waiting volunteers in the order they tapped,
+// up to the number of open spots.
+H.accept_all_volunteers = (ctx, actor) => {
+  const act = requireSpeakingActivity(ctx);
+  const target = Number(ctx.acts[act].config.target) || 0;
+  const inTurns = new Set(ctx.turns.filter((t) => t.activity === act && ['done', 'current', 'queued'].includes(t.status)).map((t) => t.participant_id)).size;
+  const open = target ? Math.max(0, target - inTurns) : Infinity;
+  const waiting = ctx.vols
+    .filter((v) => v.activity === act && v.status === 'pending' && L.eligibility(ctx, v.participant_id, act).ok)
+    .sort((a, b) => a.created_at - b.created_at || a.id - b.id);
+  if (!waiting.length) throw new ApiError(409, 'No volunteers are waiting.');
+  if (!open) throw new ApiError(409, 'All spots are already filled.');
+  const take = waiting.slice(0, open);
+  for (const v of take) queueParticipant(ctx, act, v.participant_id, 'volunteer', actor, false);
+  const names = take.map((v) => nameOf(ctx, v.participant_id)).join(', ');
+  audit(ctx, actor, 'accept_all_volunteers', names);
+  return { message: `Added to the queue: ${names}.` };
 };
 
 H.decline_volunteer = (ctx, actor, p) => {

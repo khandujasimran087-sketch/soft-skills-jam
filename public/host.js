@@ -602,6 +602,25 @@
     const reached = p && p.target && p.done >= p.target && act !== 'final';
     const endBtn = canFlow() ? big('end_activity', `■ End Activity ${ACT_NUM[act]}`, null, 'btn-done') : '';
     if (reached) return { ico: '🎯', lbl: head, msg: `Target reached: ${p.done} of ${p.target} spoke. End the activity.`, hint: `Ending shows a 30-second break on screen while ${isHost ? 'you pick' : 'the host picks'} the winners.${act === 'icebreaker' ? ' It also creates the nominator groups.' : ''}`, btns: endBtn, steps: aSteps };
+    // Icebreakers start by gathering all the speakers (15 by default) before the first turn.
+    if (act === 'icebreaker' && !S.turns.some((t) => ['done', 'skipped', 'current'].includes(t.status))) {
+      const target = (p && p.target) || 0;
+      const queued = S.queue.length;
+      const open = Math.max(0, target - queued);
+      const vols = S.volunteers.filter((x) => x.eligible.ok);
+      const pool = S.eligible.filter((x) => !S.queue.some((q) => q.participantId === x.id)).length;
+      const first = S.queue[0];
+      const startNow = first ? btn('next_speaker', `▶ Start with ${queued} (call ${esc(first.name)} up)`, 'btn-ghost') : '';
+      if (target && queued >= target) return { ico: '✅', lbl: head, msg: `All ${target} speakers are in! Start the activity.`, hint: '“I’ll go!” is now hidden on phones. If someone passes, it comes back for one more volunteer.', btns: big('next_speaker', `▶ Call ${esc(first.name)} up`), steps: tSteps('call') };
+      if (vols.length) {
+        const n = Math.min(vols.length, open || vols.length);
+        return { ico: '🙋', lbl: head, msg: `Gathering speakers: ${queued} of ${target} in. ${vols.length} volunteer${vols.length === 1 ? ' is' : 's are'} waiting.`, hint: `Accepting goes in the order they tapped “I’ll go!”.${vols.length > open ? ` Only ${open} spot${open === 1 ? '' : 's'} left, so the last ${vols.length - open} stay on the list.` : ''}`, btns: big('accept_all_volunteers', `✓ Accept ${n === 1 ? esc(vols[0].name) : `all ${n} volunteers`}`) + startNow, steps: tSteps('pick') };
+      }
+      if (!queued) return { ico: '🙋', lbl: head, msg: `Gathering ${target} speakers. Ask the room: who wants to go?`, hint: 'Students tap “I’ll go!” on their phone. Accept them here, then start once all the spots are filled.', btns: pool && target ? btn('queue_fill', `🎲 Fill all ${Math.min(open, pool)} at random`, 'btn-ghost', { count: Math.min(open, pool) }) + btn('fillChoose', '✋ Choose who…', 'btn-ghost', { need: open }) : '', steps: tSteps('pick') };
+      if (!pool) return { ico: '🙋', lbl: head, msg: `Everyone who is here is in (${queued} of ${target}). Start the activity.`, hint: 'There aren’t enough people for every spot, and that’s fine.', btns: big('next_speaker', `▶ Call ${esc(first.name)} up`), steps: tSteps('call') };
+      const n = Math.min(open, pool);
+      return { ico: '🔔', lbl: head, msg: `Gathering speakers: ${queued} of ${target} in. Nobody else volunteering? Fill the last ${n === 1 ? 'spot' : `${n} spots`}.`, hint: 'Only people who haven’t spoken are picked. Give the room a moment first if you like; new volunteers still show up here.', btns: big('queue_fill', `🎲 Fill all ${n} at random`, { count: n }) + btn('fillChoose', '✋ Choose who…', 'btn-ghost', { need: n }) + startNow, steps: tSteps('pick') };
+    }
     if (S.queue.length) {
       const late = act === 'final' ? notOfferedNames() : [];
       const q0 = S.participants.find((x) => x.id === S.queue[0].participantId);
