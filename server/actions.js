@@ -33,6 +33,7 @@ const PERMISSIONS = {
   queue_move: STAFF,
   queue_remove: STAFF,
   queue_all_eligible: STAFF,
+  queue_fill: STAFF,
   next_speaker: STAFF,
   mark_done: STAFF,
   mark_skip: STAFF,
@@ -515,6 +516,30 @@ H.queue_remove = (ctx, actor, p) => {
   ctx.db.prepare("UPDATE turns SET status = 'removed' WHERE id = ?").run(t.id);
   audit(ctx, actor, 'queue_remove', nameOf(ctx, t.participant_id));
   return { message: `${nameOf(ctx, t.participant_id)} removed from the queue.` };
+};
+
+// Activity 1 top-up: put up to `count` people who haven't spoken into the queue, picked at random,
+// or exactly the people the co-host chose (`participantIds`). Never anyone who already spoke.
+H.queue_fill = (ctx, actor, p) => {
+  const act = requireSpeakingActivity(ctx);
+  let list;
+  if (Array.isArray(p.participantIds)) {
+    if (!p.participantIds.length) throw new ApiError(400, 'Choose at least one person.');
+    if (p.participantIds.length > 50) throw new ApiError(400, 'Too many people at once.');
+    list = p.participantIds.map((id) => requireParticipant(ctx, id));
+    for (const x of list) {
+      const el = L.eligibility(ctx, x.id, act);
+      if (!el.ok) throw new ApiError(409, `${x.name} can’t be added: ${lowerFirst(el.reason)}.`);
+    }
+  } else {
+    const count = int(p.count, { min: 1, max: 200, label: 'Number of people' });
+    list = shuffle(L.eligibleList(ctx, act)).slice(0, count);
+    if (!list.length) throw new ApiError(409, 'Everyone who hasn’t spoken is already in the queue.');
+  }
+  for (const x of list) queueParticipant(ctx, act, x.id, p.participantIds ? 'assigned' : 'random', actor, false);
+  const names = list.map((x) => x.name).join(', ');
+  audit(ctx, actor, 'queue_fill', `${names} → ${L.title(act)} (${p.participantIds ? 'chosen' : 'random'})`);
+  return { message: `Added to the queue: ${names}.` };
 };
 
 H.queue_all_eligible = (ctx, actor, p) => {

@@ -171,6 +171,28 @@
       }
       run(type, { participantId: id });
     },
+    fillChoose: async (p) => {
+      const list = S.eligible.filter((x) => !S.queue.some((q) => q.participantId === x.id));
+      if (!list.length) return SS.toast('Everyone who hasn’t spoken is already in the queue.');
+      const need = p.need || 1;
+      const order = [];
+      const f = await ask({
+        title: `Choose ${need === 1 ? '1 person' : `up to ${need} people`}`,
+        body: `<p class="muted">Only people who haven’t spoken yet. They go into the queue in the order you tick them.</p><div class="win-list">${list.map((x) => `<label class="win-opt"><input type="checkbox" name="pid" value="${x.id}"> ${esc(x.name)}</label>`).join('')}</div><p class="muted" id="fillCount">0 of ${need} chosen</p>`,
+        ok: 'Add to queue',
+        onOpen: (b) => {
+          b.querySelectorAll('input[name=pid]').forEach((c) => c.addEventListener('change', () => {
+            if (c.checked) order.push(c.value); else order.splice(order.indexOf(c.value), 1);
+            b.querySelector('#fillCount').textContent = `${order.length} of ${need} chosen${order.length > need ? ' (that’s more than needed, which is fine)' : ''}`;
+          }));
+        },
+      });
+      if (!f) return;
+      const ids = f.getAll('pid').map(Number);
+      if (!ids.length) return SS.toast('Nobody was ticked.');
+      const ordered = order.map(Number).filter((id) => ids.includes(id));
+      run('queue_fill', { participantIds: ordered.length ? ordered : ids });
+    },
     randomAnyone: async () => {
       const ok = await ask({ title: 'Random pick, repeats allowed?', body: '<p>This picks from <b>everyone who is here</b>, including people who already spoke. You’ll see straight away if it’s a repeat.</p><p class="muted">To pick only people who haven’t spoken yet, use “Random (only new people)”.</p>', ok: '🎲 Pick from everyone' });
       if (ok) run('random_pick', { pool: 'anyone' });
@@ -594,14 +616,22 @@
         return { ico: '🙋', lbl: head, msg: tie ? `${first.name} and ${second.name} volunteered at the same moment.` : `${first.name} volunteered first. Accept them.`, hint: tie ? 'It’s a tie, so you choose who goes first.' : `First come, first served.${ok.length > 1 ? ` ${ok.length - 1} more waiting.` : ''}`, btns: tie ? big('accept_volunteer', `✓ Accept ${esc(first.name)}`, { id: first.id }) + big('accept_volunteer', `✓ Accept ${esc(second.name)}`, { id: second.id }) : big('accept_volunteer', `✓ Accept ${esc(first.name)}`, { id: first.id }), steps: tSteps('pick') };
       }
       const done = p ? p.done : 0;
+      const target = p ? p.target : 0;
+      const need = Math.max(0, target - done);
+      const pool = S.eligible.length;
       const [ga, gb] = groupSplit(done);
-      const short = done > 0 && p && p.target && done < p.target;
-      return { ico: '🙋', lbl: head, msg: 'Waiting for volunteers. Ask the room: who wants to go?', hint: `Students tap “I’ll go!” on their phone. They show up here in the order they tapped.${short ? ` Not enough volunteers? That’s fine: ${done} of ${p.target} have spoken. Pick someone at random, or end now and the groups split ${ga} + ${gb}.` : ''}`, btns: btn('random_pick', '🎲 Random (only new people)', 'btn-ghost', { pool: 'everyone' }) + (done && endBtn ? btn('end_activity', `■ End Icebreakers now (${done} spoke)`, 'btn-ghost') : '') + (isHost && short ? btn('tab', '✎ Change the numbers', 'btn-ghost', { tab: 'setup' }) : ''), steps: tSteps('pick') };
+      const endNow = done && endBtn ? btn('end_activity', `■ End Icebreakers now (${done} spoke)`, 'btn-ghost') : '';
+      if (done > 0 && need > 0 && pool > 0) {
+        // Volunteers have dried up: help the co-host fill the remaining spots with people who haven't spoken.
+        const n = Math.min(need, pool);
+        return { ico: '🔔', lbl: head, msg: `${done} of ${target} have spoken. Need ${need} more. Nobody else volunteering? Fill the ${n === 1 ? 'spot' : `${n} spots`} now.`, hint: `Only people who haven’t spoken are picked. Give the room a moment to volunteer first if you like. Volunteers who tap “I’ll go!” still show up here.${pool < need ? ` Only ${pool} ${pool === 1 ? 'person hasn’t' : 'people haven’t'} spoken, so the groups will split ${groupSplit(done + pool).join(' + ')}.` : ''}`, btns: big('queue_fill', `🎲 Fill all ${n} at random`, { count: n }) + btn('random_pick', '🎲 Pick 1 at random', 'btn-ghost', { pool: 'everyone' }) + btn('fillChoose', '✋ Choose who…', 'btn-ghost', { need: n }) + endNow + (isHost ? btn('tab', '✎ Change the numbers', 'btn-ghost', { tab: 'setup' }) : ''), steps: tSteps('pick') };
+      }
+      return { ico: '🙋', lbl: head, msg: 'Waiting for volunteers. Ask the room: who wants to go?', hint: `Students tap “I’ll go!” on their phone. They show up here in the order they tapped.${done && !pool ? ` Everyone who is here has spoken. End now; the groups split ${ga} + ${gb}.` : ''}`, btns: btn('random_pick', '🎲 Pick 1 at random', 'btn-ghost', { pool: 'everyone' }) + endNow, steps: tSteps('pick') };
     }
     if (act === 'story' || act === 'challenge') {
       const g = a.nominatingGroup;
       if (!S.groupsConfirmed) return { ico: '👥', lbl: head, msg: 'Review and confirm the nominator groups first.', hint: 'Nobody can nominate until the groups are confirmed.', btns: btn('tab', 'Review groups →', 'btn-primary btn-lg', { tab: 'groups' }), steps: aSteps };
-      const pick = btn('random_pick', '🎲 Random (only new people)', 'btn-ghost', { pool: 'everyone' });
+      const pick = '';
       const endSmall = p && p.done && endBtn ? btn('end_activity', `■ End now (${p.done} spoke)`, 'btn-ghost') : '';
       const left = S.participants.filter((x) => x.availability === 'present' && !x.listening && !Object.keys(x.spoke).length && !x.queued);
       if (!left.length) return { ico: '🏁', lbl: head, msg: 'Everyone who is here has already spoken or is in the queue.', hint: `${p ? `${p.done} of ${p.target} spoke. ` : ''}That’s fine. End the activity.`, btns: endBtn, steps: aSteps };
@@ -609,9 +639,9 @@
       if (!here.length) return { ico: '🆘', lbl: head, msg: `Group ${g} has nobody here to nominate. Pick speakers yourself.`, hint: `Pick at random, or add someone in the Queue box below.${S.groupsConfirmed ? '' : ' You can also add people to Group ' + g + ' in the Groups tab.'}`, btns: big('random_pick', '🎲 Random (only new people)', { pool: 'everyone' }) + (S.groupsConfirmed ? '' : btn('tab', `👥 Add people to Group ${g}`, 'btn-ghost', { tab: 'groups' })) + endSmall, steps: tSteps('pick') };
       const pend = S.nominations.filter((n) => n.status === 'pending' && n.nomineeEligible && n.nomineeEligible.ok);
       if (pend.length) return { ico: '🗳️', lbl: head, msg: `${pend[0].nominee} was nominated by ${pend[0].nominator}. Approve?`, hint: `${pend.length} nomination${pend.length === 1 ? '' : 's'} waiting. Approving puts the person in the queue.`, btns: big('approve_nomination', `✓ Approve ${esc(pend[0].nominee)}`, { id: pend[0].id }) + btn('rejectWithReason', 'Reject', 'btn-ghost', { id: pend[0].id }), steps: tSteps('pick') };
-      if (!a.nominationsOpen) return { ico: '🔒', lbl: head, msg: 'Nominations are closed and the queue is empty.', hint: 'Reopen nominations, add someone directly, or end the activity.', btns: big('set_nominations_open', 'Reopen nominations', { open: true }) + pick + endSmall, steps: aSteps };
+      if (!a.nominationsOpen) return { ico: '🔒', lbl: head, msg: 'Nominations are closed and the queue is empty.', hint: 'Reopen nominations, or end the activity.', btns: big('set_nominations_open', 'Reopen nominations', { open: true }) + pick + endSmall, steps: aSteps };
       const notYet = nominatorRows(g).filter((r) => !r.noms.length && !r.away).map((r) => r.name);
-      return { ico: '⏳', lbl: head, msg: notYet.length ? `Waiting for Group ${g} to nominate. Not yet: ${nameList(notYet)}.` : `Waiting for Group ${g} to nominate…`, hint: `Call on them in Meet and ask them to nominate on their phone. Nominations go straight into the queue. Nobody nominating? Pick someone at random or add someone in the Queue box below.`, btns: pick + endSmall, steps: tSteps('pick') };
+      return { ico: '⏳', lbl: head, msg: notYet.length ? `Waiting for Group ${g} to nominate. Not yet: ${nameList(notYet)}.` : `Waiting for Group ${g} to nominate…`, hint: `Call on them in Meet and ask them to nominate on their phone. Nominations go straight into the queue. Everyone in the group nominates once.`, btns: pick + endSmall, steps: tSteps('pick') };
     }
     if (act === 'final') {
       if (p && p.allOffered) return { ico: '🏁', lbl: head, msg: 'Everyone who hadn’t spoken has had a chance. End the Final Round.', hint: 'Then the winners, then the wrap-up.', btns: endBtn, steps: aSteps };
@@ -816,8 +846,10 @@
       const rep = repeatCandidates();
       h += `<div class="addrow"><select id="addSel" data-keep="addSel" aria-label="Choose a participant to add"><option value="">Add someone… (${el.length} haven’t spoken)</option>${el.length ? `<optgroup label="✅ Haven’t spoken yet">${el.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</optgroup>` : ''}${rep.length ? `<optgroup label="↻ Already spoke (repeat)">${rep.map((p) => `<option value="${p.id}">↻ ${esc(p.name)} (spoke in ${esc(spokeIn(p))})</option>`).join('')}</optgroup>` : ''}</select><button class="btn btn-sm" data-a="addPicked">Add</button></div>`;
       h += '<div class="row" style="margin-top:0.5rem">';
-      h += btn('random_pick', '🎲 Random (only new people)', 'btn-xs btn-ghost', { pool: 'everyone' }, 'title="Picks someone who hasn’t spoken yet"');
-      h += '<button class="btn btn-xs btn-ghost" data-a="randomAnyone" title="Anyone here, including people who already spoke">🎲 Random (repeats allowed)</button>';
+      if (act === 'icebreaker' || act === 'final') {
+        h += btn('random_pick', '🎲 Random (only new people)', 'btn-xs btn-ghost', { pool: 'everyone' }, 'title="Picks someone who hasn’t spoken yet"');
+        h += '<button class="btn btn-xs btn-ghost" data-a="randomAnyone" title="Anyone here, including people who already spoke">🎲 Random (repeats allowed)</button>';
+      }
       if (act === 'final') h += btn('queue_all_eligible', '🔀 Queue everyone (random)', 'btn-xs btn-ghost', { order: 'random' }) + btn('queue_all_eligible', 'Queue everyone (join order)', 'btn-xs btn-ghost', { order: 'join' });
       h += '</div>';
       if (act === 'final' && S.progress) h += S.progress.allOffered ? '<p class="muted-note">✅ Everyone who hadn’t spoken has been offered a turn.</p>' : `<p class="muted-note">${S.progress.notOffered} haven’t been offered a turn yet.</p>`;

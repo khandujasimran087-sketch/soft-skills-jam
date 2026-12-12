@@ -379,6 +379,42 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     assert.equal((await act(cohost, 'random_pick', { pool: 'everyone' })).status, 200);
   });
 
+  await test('Activity 1 top-up: only 10 volunteer → fill the other 5 with people who haven’t spoken', async () => {
+    const r = await req('POST', '/api/sessions', { title: 'Top-up' });
+    CODE = r.body.code;
+    host = r.body.hostToken;
+    const kids = Array.from({ length: 22 }, (_, i) => `Top ${i + 1}`);
+    for (const n of kids) {
+      const j = await req('POST', `/api/s/${CODE}/join`, { name: n });
+      P[n] = { token: j.body.token, id: j.body.participantId };
+    }
+    cohost = (await act(host, 'cohost_create', { name: 'Co' })).body.cohostToken;
+    await act(cohost, 'advance');
+    for (const n of kids.slice(0, 10)) await speak(n);
+    const spoke = new Set(kids.slice(0, 10).map(pid));
+    // Random fill: 3 at once, none of them already spoke.
+    const f = await act(cohost, 'queue_fill', { count: 3 });
+    assert.equal(f.status, 200, JSON.stringify(f.body));
+    let cs = await state(cohost);
+    assert.equal(cs.queue.length, 3);
+    assert.ok(cs.queue.every((q) => !spoke.has(q.participantId)), 'random fill never picks a speaker');
+    // Choose by name: someone who already spoke is refused, two new people are added in that order.
+    assert.equal((await act(cohost, 'queue_fill', { participantIds: [pid(kids[0])] })).status, 409);
+    const fresh = cs.eligible.filter((x) => !cs.queue.some((q) => q.participantId === x.id)).slice(0, 2).map((x) => x.id);
+    assert.equal((await act(cohost, 'queue_fill', { participantIds: fresh })).status, 200);
+    cs = await state(cohost);
+    assert.deepEqual(cs.queue.slice(3).map((q) => q.participantId), fresh);
+    // Run those 5 turns: 15 spoke, groups are the full 10 + 5.
+    for (let i = 0; i < 5; i++) { await act(cohost, 'next_speaker'); await act(cohost, 'mark_done'); }
+    assert.equal((await state(cohost)).progress.done, 15);
+    assert.equal((await act(cohost, 'end_activity')).status, 200);
+    cs = await state(cohost);
+    assert.equal(cs.groups.A.length, 10);
+    assert.equal(cs.groups.B.length, 5);
+    // Once Icebreakers has ended, there is nothing to fill.
+    assert.equal((await act(cohost, 'queue_fill', { count: 3 })).status, 409, 'activity has ended');
+  });
+
   await stopServer();
   const failed = results.filter((r) => !r[0]);
   console.log(`\n${results.length - failed.length}/${results.length} hosting tests passed`);
