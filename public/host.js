@@ -80,7 +80,7 @@
       }
       if (e.status === 409 && d.canOverride) {
         busy = false;
-        const ok = await ask({ title: 'Let them speak again?', body: `<p>${esc(e.message)}</p><p class="muted">The fairness rule keeps repeat speakers out while others are waiting. As host you can override it. This is recorded in the log.</p>`, ok: 'Override and add', okClass: 'btn-danger' });
+        const ok = await ask({ title: '↻ This would be a repeat', body: `<p>${esc(e.message)}</p><p class="muted">People who haven’t spoken normally go first. You can still add them; it’s recorded in the log.</p>`, ok: 'Add them again', okClass: 'btn-danger' });
         if (ok) return run(type, { ...payload, override: true }, opts);
         return null;
       }
@@ -158,16 +158,22 @@
     },
     exportCsv: () => download('csv'),
     exportJson: () => download('json'),
-    overrideAdd: async () => {
-      const spoke = S.participants.filter((p) => Object.keys(p.spoke).length && p.availability === 'present' && !p.queued);
-      if (!spoke.length) return SS.toast('Nobody has spoken yet.');
-      const f = await ask({
-        title: 'Let someone speak again',
-        body: `<p class="muted">Use sparingly. People who haven’t spoken normally get priority. This override is recorded in the log.</p><div class="field"><select name="pid">${spoke.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>`,
-        ok: 'Add to queue',
-        okClass: 'btn-danger',
-      });
-      if (f) run('queue_add', { participantId: Number(f.get('pid')), override: true });
+    addPicked: async () => {
+      const id = Number(($('addSel') || {}).value);
+      if (!id) return SS.toast('Choose someone from the list first.');
+      const p = S.participants.find((x) => x.id === id);
+      const type = S.currentActivity === 'icebreaker' ? 'assign_speaker' : 'queue_add';
+      if (p && Object.keys(p.spoke).length) {
+        const waiting = S.eligible.filter((x) => !S.queue.some((q) => q.participantId === x.id)).length;
+        const ok = await ask({ title: `${esc(p.name)} already spoke`, body: `<p><b>↻ This is a repeat.</b> ${esc(p.name)} already spoke in <b>${esc(spokeIn(p))}</b>.</p>${waiting ? `<p class="muted">${waiting} ${waiting === 1 ? 'person hasn’t' : 'people haven’t'} spoken yet. Normally they go first.</p>` : ''}<p class="muted">It’s recorded in the log.</p>`, ok: `Add ${esc(p.name)} again`, okClass: 'btn-danger' });
+        if (ok) run(type, { participantId: id, override: true });
+        return;
+      }
+      run(type, { participantId: id });
+    },
+    randomAnyone: async () => {
+      const ok = await ask({ title: 'Random pick, repeats allowed?', body: '<p>This picks from <b>everyone who is here</b>, including people who already spoke. You’ll see straight away if it’s a repeat.</p><p class="muted">To pick only people who haven’t spoken yet, use “Random (only new people)”.</p>', ok: '🎲 Pick from everyone' });
+      if (ok) run('random_pick', { pool: 'anyone' });
     },
     rename: async (p) => {
       const person = S.participants.find((x) => x.id === p.participantId);
@@ -577,7 +583,9 @@
     if (reached) return { ico: '🎯', lbl: head, msg: `Target reached: ${p.done} of ${p.target} spoke. End the activity.`, hint: `Ending shows a 30-second break on screen while ${isHost ? 'you pick' : 'the host picks'} the winners.${act === 'icebreaker' ? ' It also creates the nominator groups.' : ''}`, btns: endBtn, steps: aSteps };
     if (S.queue.length) {
       const late = act === 'final' ? notOfferedNames() : [];
-      return { ico: '▶️', lbl: head, msg: `Call ${S.queue[0].name} up.`, hint: `${S.queue.length} in the queue. Their ${act === 'challenge' ? 'topic' : 'question'} appears when you call them.${late.length ? ` Not in the queue yet: ${nameList(late)}.` : ''}`, btns: big('next_speaker', `▶ Call ${esc(S.queue[0].name)} up`) + (late.length ? btn('queue_all_eligible', `＋ Add ${late.length} more to the queue`, 'btn-ghost', { order: 'random' }) : ''), steps: tSteps('call') };
+      const q0 = S.participants.find((x) => x.id === S.queue[0].participantId);
+      const rep0 = q0 && Object.keys(q0.spoke).length ? ` ↻ Repeat: already spoke in ${spokeIn(q0)}.` : '';
+      return { ico: '▶️', lbl: head, msg: `Call ${S.queue[0].name} up.${rep0}`, hint: `${S.queue.length} in the queue. Their ${act === 'challenge' ? 'topic' : 'question'} appears when you call them.${late.length ? ` Not in the queue yet: ${nameList(late)}.` : ''}`, btns: big('next_speaker', `▶ Call ${esc(S.queue[0].name)} up`) + (late.length ? btn('queue_all_eligible', `＋ Add ${late.length} more to the queue`, 'btn-ghost', { order: 'random' }) : ''), steps: tSteps('call') };
     }
     if (act === 'icebreaker') {
       const ok = S.volunteers.filter((x) => x.eligible.ok);
@@ -589,17 +597,17 @@
       const done = p ? p.done : 0;
       const [ga, gb] = groupSplit(done);
       const short = done > 0 && p && p.target && done < p.target;
-      return { ico: '🙋', lbl: head, msg: 'Waiting for volunteers. Ask the room: who wants to go?', hint: `Students tap “I’ll go!” on their phone. They show up here in the order they tapped.${short ? ` Not enough volunteers? That’s fine: ${done} of ${p.target} have spoken. Pick someone at random, or end now and the groups split ${ga} + ${gb}.` : ''}`, btns: btn('random_pick', '🎲 Pick someone at random', 'btn-ghost', { pool: 'everyone' }) + (done && endBtn ? btn('end_activity', `■ End Icebreakers now (${done} spoke)`, 'btn-ghost') : '') + (isHost && short ? btn('tab', '✎ Change the numbers', 'btn-ghost', { tab: 'setup' }) : ''), steps: tSteps('pick') };
+      return { ico: '🙋', lbl: head, msg: 'Waiting for volunteers. Ask the room: who wants to go?', hint: `Students tap “I’ll go!” on their phone. They show up here in the order they tapped.${short ? ` Not enough volunteers? That’s fine: ${done} of ${p.target} have spoken. Pick someone at random, or end now and the groups split ${ga} + ${gb}.` : ''}`, btns: btn('random_pick', '🎲 Random (only new people)', 'btn-ghost', { pool: 'everyone' }) + (done && endBtn ? btn('end_activity', `■ End Icebreakers now (${done} spoke)`, 'btn-ghost') : '') + (isHost && short ? btn('tab', '✎ Change the numbers', 'btn-ghost', { tab: 'setup' }) : ''), steps: tSteps('pick') };
     }
     if (act === 'story' || act === 'challenge') {
       const g = a.nominatingGroup;
       if (!S.groupsConfirmed) return { ico: '👥', lbl: head, msg: 'The host needs to confirm the nominator groups first.', hint: 'Nobody can nominate until the groups are confirmed.', btns: btn('tab', 'Review groups →', 'btn-primary btn-lg', { tab: 'groups' }), steps: aSteps };
-      const pick = btn('random_pick', '🎲 Pick someone at random', 'btn-ghost', { pool: 'everyone' });
+      const pick = btn('random_pick', '🎲 Random (only new people)', 'btn-ghost', { pool: 'everyone' });
       const endSmall = p && p.done && endBtn ? btn('end_activity', `■ End now (${p.done} spoke)`, 'btn-ghost') : '';
       const left = S.participants.filter((x) => x.availability === 'present' && !x.listening && !Object.keys(x.spoke).length && !x.queued);
       if (!left.length) return { ico: '🏁', lbl: head, msg: 'Everyone who is here has already spoken or is in the queue.', hint: `${p ? `${p.done} of ${p.target} spoke. ` : ''}That’s fine. End the activity.`, btns: endBtn, steps: aSteps };
       const here = (S.groups[g] || []).filter((m) => { const x = S.participants.find((y) => y.id === m.id); return x && x.availability === 'present'; });
-      if (!here.length) return { ico: '🆘', lbl: head, msg: `Group ${g} has nobody here to nominate. Pick speakers yourself.`, hint: `Pick at random, or add someone in the Queue box below.${isHost ? ' You can also add people to Group ' + g + ' in the Groups tab.' : ''}`, btns: big('random_pick', '🎲 Pick someone at random', { pool: 'everyone' }) + (isHost ? btn('tab', `👥 Add people to Group ${g}`, 'btn-ghost', { tab: 'groups' }) : '') + endSmall, steps: tSteps('pick') };
+      if (!here.length) return { ico: '🆘', lbl: head, msg: `Group ${g} has nobody here to nominate. Pick speakers yourself.`, hint: `Pick at random, or add someone in the Queue box below.${isHost ? ' You can also add people to Group ' + g + ' in the Groups tab.' : ''}`, btns: big('random_pick', '🎲 Random (only new people)', { pool: 'everyone' }) + (isHost ? btn('tab', `👥 Add people to Group ${g}`, 'btn-ghost', { tab: 'groups' }) : '') + endSmall, steps: tSteps('pick') };
       const pend = S.nominations.filter((n) => n.status === 'pending' && n.nomineeEligible && n.nomineeEligible.ok);
       if (pend.length) return { ico: '🗳️', lbl: head, msg: `${pend[0].nominee} was nominated by ${pend[0].nominator}. Approve?`, hint: `${pend.length} nomination${pend.length === 1 ? '' : 's'} waiting. Approving puts the person in the queue.`, btns: big('approve_nomination', `✓ Approve ${esc(pend[0].nominee)}`, { id: pend[0].id }) + btn('rejectWithReason', 'Reject', 'btn-ghost', { id: pend[0].id }), steps: tSteps('pick') };
       if (!a.nominationsOpen) return { ico: '🔒', lbl: head, msg: 'Nominations are closed and the queue is empty.', hint: 'Reopen nominations, add someone directly, or end the activity.', btns: big('set_nominations_open', 'Reopen nominations', { open: true }) + pick + endSmall, steps: aSteps };
@@ -786,7 +794,7 @@
     let h = `<div class="card"><div class="sec-h"><h2>📋 Queue ${S.queue.length ? `<span class="pill">${S.queue.length}</span>` : ''}</h2></div>`;
     h += S.queue.length ? `<ol class="list">${S.queue.map((q, i) => {
       const p = P(q.participantId);
-      return `<li class="${i === 0 ? 'first' : ''}"><span class="qnum">${i + 1}</span><span class="name">${esc(q.name)} ${p.availability !== 'present' ? `<span class="pill pill-bad">${esc(p.availability)}</span>` : ''}${p.online ? '' : ' <span class="pill" title="Not connected to the site right now">offline</span>'}</span>
+      return `<li class="${i === 0 ? 'first' : ''}"><span class="qnum">${i + 1}</span><span class="name">${esc(q.name)} ${Object.keys(p.spoke).length ? `<span class="pill pill-warn" title="Already spoke today">↻ repeat · spoke in ${esc(spokeIn(p))}</span> ` : ''}${p.availability !== 'present' ? `<span class="pill pill-bad">${esc(p.availability)}</span>` : ''}${p.online ? '' : ' <span class="pill" title="Not connected to the site right now">offline</span>'}</span>
         ${!S.current && active ? btn('next_speaker', 'Call', 'btn-xs btn-purple', { turnId: q.turnId }) : ''}
         ${btn('queue_move', '▲', 'btn-xs btn-ghost icon-btn', { turnId: q.turnId, dir: 'up' }, `aria-label="Move ${esc(q.name)} up" ${i === 0 ? 'disabled' : ''}`)}
         ${btn('queue_move', '▼', 'btn-xs btn-ghost icon-btn', { turnId: q.turnId, dir: 'down' }, `aria-label="Move ${esc(q.name)} down" ${i === S.queue.length - 1 ? 'disabled' : ''}`)}
@@ -794,11 +802,12 @@
     }).join('')}</ol>` : '<p class="empty">The queue is empty.</p>';
     if (active) {
       const el = S.eligible.filter((p) => !S.queue.some((q) => q.participantId === p.id));
-      h += `<div class="addrow"><select id="addSel" data-keep="addSel" aria-label="Choose a participant to add"><option value="">Add someone who hasn’t spoken… (${el.length})</option>${el.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>${btn(act === 'icebreaker' ? 'assign_speaker' : 'queue_add', 'Add', 'btn-sm', null, 'data-from="addSel"')}</div>`;
+      const rep = repeatCandidates();
+      h += `<div class="addrow"><select id="addSel" data-keep="addSel" aria-label="Choose a participant to add"><option value="">Add someone… (${el.length} haven’t spoken)</option>${el.length ? `<optgroup label="✅ Haven’t spoken yet">${el.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</optgroup>` : ''}${rep.length ? `<optgroup label="↻ Already spoke (repeat)">${rep.map((p) => `<option value="${p.id}">↻ ${esc(p.name)} (spoke in ${esc(spokeIn(p))})</option>`).join('')}</optgroup>` : ''}</select><button class="btn btn-sm" data-a="addPicked">Add</button></div>`;
       h += '<div class="row" style="margin-top:0.5rem">';
-      if (act === 'icebreaker' || act === 'final') h += btn('random_pick', '🎲 Random person', 'btn-xs btn-ghost', { pool: 'everyone' });
+      h += btn('random_pick', '🎲 Random (only new people)', 'btn-xs btn-ghost', { pool: 'everyone' }, 'title="Picks someone who hasn’t spoken yet"');
+      h += '<button class="btn btn-xs btn-ghost" data-a="randomAnyone" title="Anyone here, including people who already spoke">🎲 Random (repeats allowed)</button>';
       if (act === 'final') h += btn('queue_all_eligible', '🔀 Queue everyone (random)', 'btn-xs btn-ghost', { order: 'random' }) + btn('queue_all_eligible', 'Queue everyone (join order)', 'btn-xs btn-ghost', { order: 'join' });
-      if (isHost) h += '<button class="btn btn-xs btn-ghost" data-a="overrideAdd" title="Host override">↻ Let someone speak again…</button>';
       h += '</div>';
       if (act === 'final' && S.progress) h += S.progress.allOffered ? '<p class="muted-note">✅ Everyone who hadn’t spoken has been offered a turn.</p>' : `<p class="muted-note">${S.progress.notOffered} haven’t been offered a turn yet.</p>`;
     }
@@ -848,6 +857,14 @@
     if (p.queued) parts.push(`${p.queued.status === 'current' ? 'Speaking now' : 'In queue'} (${esc(SS.ACT_TITLES[p.queued.activity])})`);
     if (!Object.keys(p.spoke).length) parts.push('Hasn’t spoken yet');
     return parts.join(' · ');
+  }
+
+  // Who already spoke today, and where (for repeat picks).
+  function spokeIn(p) {
+    return Object.keys(p.spoke).map((k) => SS.ACT_TITLES[k]).join(' and ');
+  }
+  function repeatCandidates() {
+    return S.participants.filter((p) => Object.keys(p.spoke).length && p.availability === 'present' && !p.listening && !S.queue.some((q) => q.participantId === p.id) && !(S.current && S.current.participantId === p.id));
   }
 
   // ---- Groups tab -------------------------------------------------------------------------

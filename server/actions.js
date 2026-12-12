@@ -182,11 +182,10 @@ function checkQueueable(ctx, act, pid, actor, override) {
   const el = L.eligibility(ctx, pid, act);
   if (el.ok) return false;
   if (el.code === 'spoken' && override) {
-    if (actor.role !== 'host') throw new ApiError(403, 'Only the host can let someone speak again.');
     const waiting = L.eligibleList(ctx, act).length;
     return { overridden: true, waiting };
   }
-  throw new ApiError(409, `${nameOf(ctx, pid)} can’t be added: ${lowerFirst(el.reason)}.`, { reason: el.reason, canOverride: el.code === 'spoken' && actor.role === 'host' });
+  throw new ApiError(409, `${nameOf(ctx, pid)} can’t be added: ${lowerFirst(el.reason)}.`, { reason: el.reason, canOverride: el.code === 'spoken' });
 }
 
 function queueParticipant(ctx, act, pid, source, actor, override) {
@@ -412,14 +411,20 @@ H.random_pick = (ctx, actor, p) => {
   if (p.pool === 'volunteers') {
     pool = ctx.vols.filter((v) => v.activity === act && v.status === 'pending' && L.eligibility(ctx, v.participant_id, act).ok).map((v) => v.participant_id);
     if (!pool.length) throw new ApiError(409, 'No eligible volunteers are waiting.');
+  } else if (p.pool === 'anyone') {
+    // Repeats allowed: anyone here (not listening, not already in this queue), spoken or not.
+    pool = ctx.ps.filter((x) => x.availability === 'present' && !x.listening && !L.liveTurn(ctx, x.id, act)).map((x) => x.id);
+    if (!pool.length) throw new ApiError(409, 'Everyone who is here is already in the queue.');
   } else {
     pool = L.eligibleList(ctx, act).map((x) => x.id);
-    if (!pool.length) throw new ApiError(409, 'Everyone eligible is already queued or has spoken.');
+    if (!pool.length) throw new ApiError(409, 'Everyone who hasn’t spoken is already in the queue. Use “Random (repeats allowed)” to pick from everyone.');
   }
   const pid = pool[crypto.randomInt(pool.length)];
-  queueParticipant(ctx, act, pid, 'random', actor, false);
-  audit(ctx, actor, 'random_pick', `${nameOf(ctx, pid)} (from ${p.pool === 'volunteers' ? 'volunteers' : 'everyone eligible'})`);
-  return { message: `🎲 ${nameOf(ctx, pid)} was picked!`, participantId: pid };
+  const before = L.spokenActs(ctx, pid);
+  queueParticipant(ctx, act, pid, 'random', actor, before.length > 0);
+  audit(ctx, actor, 'random_pick', `${nameOf(ctx, pid)} (from ${p.pool === 'volunteers' ? 'volunteers' : p.pool === 'anyone' ? 'everyone, repeats allowed' : 'people who haven’t spoken'})`);
+  const rep = before.length ? ` ↻ Repeat: already spoke in ${before.map(L.title).join(' and ')}.` : ' First time speaking today.';
+  return { message: `🎲 ${nameOf(ctx, pid)} was picked!${rep}`, participantId: pid, repeat: before.length > 0 };
 };
 
 // Nominations -------------------------------------------------------------------

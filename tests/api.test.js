@@ -496,16 +496,30 @@ async function test(name, fn) {
     assert.equal(hs2.progress.allOffered, true);
   });
 
-  await test('Host override: repeat speaker needs host override; co-host cannot override', async () => {
-    const c = await act(cohost, 'queue_add', { participantId: pid(names[0]), override: true });
-    assert.equal(c.status, 403);
-    const h1 = await act(host, 'queue_add', { participantId: pid(names[0]) });
-    assert.equal(h1.status, 409);
-    assert.equal(h1.body.canOverride, true);
-    const h2 = await act(host, 'queue_add', { participantId: pid(names[0]), override: true });
-    assert.equal(h2.status, 200);
-    const hs = await state(host);
+  await test('Repeat speaker: blocked by default, allowed only when staff confirm; random has two modes', async () => {
+    const c1 = await act(cohost, 'queue_add', { participantId: pid(names[0]) });
+    assert.equal(c1.status, 409, 'a repeat is never added silently');
+    assert.equal(c1.body.canOverride, true);
+    assert.match(c1.body.error || c1.body.message || '', /already spoke in/i);
+    const c2 = await act(cohost, 'queue_add', { participantId: pid(names[0]), override: true });
+    assert.equal(c2.status, 200, 'co-host can add a repeat after confirming');
+    let hs = await state(host);
     assert.ok(hs.audit.some((a) => a.action === 'override_repeat_speaker'));
+    assert.equal((await act(host, 'queue_remove', { turnId: hs.queue.find((q) => q.participantId === pid(names[0])).turnId })).status, 200);
+    // "only new people" never picks someone who already spoke
+    const spoke = new Set(hs.participants.filter((p) => Object.keys(p.spoke).length).map((p) => p.id));
+    for (let i = 0; i < 3; i++) {
+      const r = await act(cohost, 'random_pick', { pool: 'everyone' });
+      if (r.status !== 200) break;
+      assert.ok(!spoke.has(r.body.participantId), 'new-people random picked a repeat');
+      assert.equal(r.body.repeat, false);
+    }
+    // "repeats allowed" says clearly when it's a repeat
+    for (let i = 0; i < 40; i++) {
+      const r = await act(cohost, 'random_pick', { pool: 'anyone' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      if (r.body.repeat) { assert.match(r.body.message, /Repeat: already spoke in/); break; }
+    }
   });
 
   await test('Changing a target preserves prior activity records', async () => {
