@@ -953,14 +953,21 @@ H.advance = (ctx, actor, p) => {
   if (ctx.acts[cur] && ctx.acts[cur].status === 'active') return endWithWinners(ctx, actor, p);
   const i = seq.indexOf(cur);
   if (i >= seq.length - 1) throw new ApiError(409, 'This is the last step. Use “End session” to close it.');
-  const target = seq[i + 1];
+  let target = seq[i + 1];
+  // After Activity 3 the co-host can skip Round 4 (e.g. when nobody or almost nobody is left to speak).
+  const skipping = target === 'final' && !!p.skipFinal;
+  if (skipping) target = 'wrapup';
   const issues = transitionIssues(ctx, target);
+  if (skipping) {
+    const left = L.presentNonSpeakers(ctx).length;
+    if (left) issues.push(`${left} ${left === 1 ? 'person hasn’t' : 'people haven’t'} spoken yet and won’t get a turn today.`);
+  }
   if (ctx.s.winners_act && !L.winnersRow(ctx, ctx.s.winners_act, true)) issues.unshift(`The ${L.title(ctx.s.winners_act)} winners haven’t been presented yet.`);
   if (issues.length && !p.force) throw new ApiError(409, 'Please confirm', { needsConfirm: true, issues });
   clearWinnersStep(ctx);
   startActivity(ctx, target);
-  audit(ctx, actor, 'advance', `${L.title(cur)} → ${L.title(target)}`);
-  return { message: `Now: ${L.title(target)}` };
+  audit(ctx, actor, skipping ? 'skip_final' : 'advance', `${L.title(cur)} → ${L.title(target)}${skipping ? ' (Final Round skipped)' : ''}`);
+  return { message: skipping ? 'Final Round skipped. Now: wrap-up.' : `Now: ${L.title(target)}` };
 };
 
 H.goto_activity = (ctx, actor, p) => {

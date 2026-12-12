@@ -538,6 +538,13 @@
     if (w.presented && w.activity === 'icebreaker' && !S.groupsConfirmed) {
       return { ico: '👥', lbl: 'Before Activity 2', msg: 'Winners are on screen. Now review and confirm the nominator groups.', hint: 'Group A nominates for Story Chain, Group B for the 60-Second Challenge. Too few people? The Groups tab can add people who didn’t speak.', btns: big('tab', 'Review groups →', { tab: 'groups' }) };
     }
+    if (w.presented && next === 'final') {
+      // Round 4 is for people who haven't spoken. If nobody (or almost nobody) is left, it can be skipped.
+      const left = S.participants.filter((x) => x.availability === 'present' && !x.listening && !Object.keys(x.spoke).length && !x.queued).map((x) => x.name);
+      const skip = (cls, label) => (canFlow() ? btn('advance', label, cls, { skipFinal: true }) : '');
+      if (!left.length) return { ico: '🎉', lbl: 'Winners are on screen', msg: `${w.title} winners: ${names}. Everyone has spoken, so there’s nobody left for Round 4.`, hint: 'Skip the Final Round and go straight to the wrap-up.', btns: skip('btn-lg btn-done', '⏭ Skip Round 4 → wrap-up') };
+      return { ico: '🏆', lbl: 'Winners are on screen', msg: `${w.title} winners: ${names}`, hint: `${left.length === 1 ? `Only 1 person hasn’t spoken: ${left[0]}.` : `${left.length} people haven’t spoken yet: ${nameList(left)}.`} Round 4 is their turn. You can also skip Round 4 today.`, btns: (canFlow() ? big('advance', 'Continue to Round 4 →', null, 'btn-done') : '') + skip('btn-ghost', '⏭ Skip Round 4') };
+    }
     if (w.presented) {
       return { ico: '🏆', lbl: 'Winners are on screen', msg: `${w.title} winners: ${names}`, hint: `Take a moment to cheer! When you’re ready, move on to ${nextLabel}.`, btns: canFlow() ? big('advance', `Continue to ${next === 'wrapup' ? 'wrap-up' : 'next activity'} →`, null, 'btn-done') : '' };
     }

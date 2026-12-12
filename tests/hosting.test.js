@@ -454,6 +454,40 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     assert.equal(cs.slots.full, true);
   });
 
+  await test('Round 4 can be skipped after Activity 3 (asks first if someone hasn’t spoken)', async () => {
+    const setup = async (title, n, speakers) => {
+      const r = await req('POST', '/api/sessions', { title });
+      CODE = r.body.code;
+      host = r.body.hostToken;
+      const kids = Array.from({ length: n }, (_, i) => `${title} ${i + 1}`);
+      for (const k of kids) {
+        const j = await req('POST', `/api/s/${CODE}/join`, { name: k });
+        P[k] = { token: j.body.token, id: j.body.participantId };
+      }
+      cohost = (await act(host, 'cohost_create', { name: 'Co' })).body.cohostToken;
+      await act(cohost, 'advance');
+      for (const k of kids.slice(0, speakers)) await speak(k);
+      assert.equal((await act(host, 'goto_activity', { key: 'challenge', force: true })).status, 200);
+      assert.equal((await act(cohost, 'end_activity', { force: true })).status, 200);
+      await act(host, 'winners_submit', { entries: [{ name: 'Nobody' }] });
+      await act(cohost, 'winners_present');
+      return kids;
+    };
+    await setup('AllSpoke', 3, 3);
+    const s1 = await act(cohost, 'advance', { skipFinal: true });
+    assert.equal(s1.status, 200, JSON.stringify(s1.body));
+    let pub = await state(null);
+    assert.equal(pub.currentActivity, 'wrapup', 'everyone spoke → straight to wrap-up');
+    assert.ok((await state(host)).audit.some((a) => a.action === 'skip_final'));
+    await setup('OneLeft', 3, 2);
+    const s2 = await act(cohost, 'advance', { skipFinal: true });
+    assert.equal(s2.status, 409, 'asks first when someone would miss out');
+    assert.ok(s2.body.issues.some((x) => /1 person hasn’t spoken/.test(x)));
+    assert.equal((await act(cohost, 'advance', { skipFinal: true, force: true })).status, 200);
+    pub = await state(null);
+    assert.equal(pub.currentActivity, 'wrapup');
+  });
+
   await stopServer();
   const failed = results.filter((r) => !r[0]);
   console.log(`\n${results.length - failed.length}/${results.length} hosting tests passed`);
