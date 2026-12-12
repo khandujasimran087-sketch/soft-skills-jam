@@ -414,3 +414,12 @@ body.present { background: #1d1631; color: #fff; overflow: hidden; }
 .story-plan .sp-k { text-transform: uppercase; letter-spacing: 0.1em; font-size: 0.72rem; font-weight: 800; color: var(--ink2); }
 .story-plan .sp-h { font-family: var(--display); font-size: 1.25rem; margin: 0.1rem 0 0.25rem; color: var(--coral-d, #e14d39); }
 .story-plan .sp-n { margin-top: 0.45rem; font-weight: 700; font-size: 0.88rem; }
+/* Wrap-up screen */
+.pr-wrap .pr-allwin { margin-top: 0.3em; grid-template-columns: 1fr; gap: 0.55em; }
+.pr-wrap .pr-allwin .aw-n { font-size: 1.6em; }
+.pr-wrap .pr-panel { padding: 0.8em 1em; }
+.pr-wrap .pr-right { gap: 0.8em; }
+.wrap-chips { gap: 0.35em; }
+.wrap-chips span { font-size: 0.95em; padding: 0.2em 0.65em; }
+.wrap-chips.dense span { font-size: 0.82em; padding: 0.15em 0.55em; }
+.pr-passed .pp-msg { font-family: var(--display); font-size: 1.25em; color: var(--yellow); margin: -0.2em 0 0.4em; }

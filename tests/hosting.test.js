@@ -316,6 +316,13 @@ const { storyPlan, storyStageKey } = require('../server/logic');
     assert.equal(pub.currentActivity, 'wrapup');
     assert.deepEqual(pub.winners.map((w) => w.activity), ['icebreaker', 'challenge', 'final'], 'wrap-up lists every presented list');
     assert.equal((await act(cohost, 'end_session')).status, 403, 'only the host ends the session');
+    // Wrap-up: everyone who spoke, and a kind word for those who passed (and never spoke).
+    assert.ok(pub.wrap.spoke.includes(names[0]) && pub.wrap.spoke.includes(names[28]));
+    assert.deepEqual(pub.wrap.passed.sort(), [names[1], names[18]].sort(), 'passed = skipped and never spoke');
+    assert.ok(!pub.wrap.spoke.some((n) => pub.wrap.passed.includes(n)));
+    assert.equal((await act(host, 'set_listening', { participantId: pid(names[1]), listening: true })).status, 200);
+    assert.ok(!(await state(null)).wrap.passed.includes(names[1]), '“listening today” is never named on screen');
+    assert.match(String((await state(P[names[18]].token)).wrap.passed), /Kid 19/);
   });
 
   await stopServer();

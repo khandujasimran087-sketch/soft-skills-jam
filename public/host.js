@@ -521,6 +521,13 @@
     return { ico: '⏳', lbl: `${w.title} ended`, msg: 'Waiting for the host to send the winners…', hint: `${screen} As soon as the host submits, a Present Winners button appears here.`, btns: '' };
   }
 
+  // Final Round: people who haven't spoken and haven't been offered a turn yet.
+  function notOfferedNames() {
+    const offered = new Set([...S.turns.map((t) => t.participantId), ...S.queue.map((q) => q.participantId)]);
+    return S.eligible.filter((p) => !offered.has(p.id)).map((p) => p.name);
+  }
+  const nameList = (ns) => (ns.length > 12 ? `${ns.slice(0, 12).join(', ')} +${ns.length - 12} more` : ns.join(', '));
+
   function coachState() {
     const act = S.currentActivity;
     const a = S.activity;
@@ -568,7 +575,10 @@
     const reached = p && p.target && p.done >= p.target && act !== 'final';
     const endBtn = canFlow() ? big('end_activity', `■ End Activity ${ACT_NUM[act]}`, null, 'btn-done') : '';
     if (reached) return { ico: '🎯', lbl: head, msg: `Target reached: ${p.done} of ${p.target} spoke. End the activity.`, hint: `Ending shows a 30-second break on screen while ${isHost ? 'you pick' : 'the host picks'} the winners.${act === 'icebreaker' ? ' It also creates the nominator groups.' : ''}`, btns: endBtn, steps: aSteps };
-    if (S.queue.length) return { ico: '▶️', lbl: head, msg: `Call ${S.queue[0].name} up.`, hint: `${S.queue.length} in the queue. Their ${act === 'challenge' ? 'topic' : 'question'} appears when you call them.`, btns: big('next_speaker', `▶ Call ${esc(S.queue[0].name)} up`), steps: tSteps('call') };
+    if (S.queue.length) {
+      const late = act === 'final' ? notOfferedNames() : [];
+      return { ico: '▶️', lbl: head, msg: `Call ${S.queue[0].name} up.`, hint: `${S.queue.length} in the queue. Their ${act === 'challenge' ? 'topic' : 'question'} appears when you call them.${late.length ? ` Not in the queue yet: ${nameList(late)}.` : ''}`, btns: big('next_speaker', `▶ Call ${esc(S.queue[0].name)} up`) + (late.length ? btn('queue_all_eligible', `＋ Add ${late.length} more to the queue`, 'btn-ghost', { order: 'random' }) : ''), steps: tSteps('call') };
+    }
     if (act === 'icebreaker') {
       const ok = S.volunteers.filter((x) => x.eligible.ok);
       if (ok.length) {
@@ -588,7 +598,8 @@
     }
     if (act === 'final') {
       if (p && p.allOffered) return { ico: '🏁', lbl: head, msg: 'Everyone who hadn’t spoken has had a chance. End the Final Round.', hint: 'Then the winners, then the wrap-up.', btns: endBtn, steps: aSteps };
-      return { ico: '🎤', lbl: head, msg: `${p ? p.notOffered : ''} people haven’t spoken yet. Put them in the queue.`, hint: `Queue everyone in random order, or add people one by one.${S.participants.some((x) => x.listening) ? ' People marked 👂 listening today are left out.' : ''}`, btns: big('queue_all_eligible', '🔀 Queue everyone (random order)', { order: 'random' }), steps: tSteps('pick') };
+      const ns = notOfferedNames();
+      return { ico: '🎤', lbl: head, msg: `${ns.length === 1 ? '1 person hasn’t' : `These ${ns.length} people haven’t`} spoken yet: ${nameList(ns)}. Put ${ns.length === 1 ? 'them' : 'them all'} in the queue for Round 4.`, hint: `One press adds all of them in random order.${S.participants.some((x) => x.listening) ? ' People marked 👂 listening today are left out.' : ''}${S.participants.some((x) => x.availability !== 'present') ? ' People marked absent are left out too. Mark them “Here” if they’re back.' : ''}`, btns: big('queue_all_eligible', `🔀 Put all ${ns.length} in the queue`, { order: 'random' }), steps: tSteps('pick') };
     }
     return { ico: '👋', msg: 'Ready.', hint: '', btns: '' };
   }

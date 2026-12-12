@@ -143,6 +143,11 @@ async function main() {
   await api('winners_present', {}, C);
   await api('advance', { force: true }, C);
   // ---- Final Round ----
+  await clearFlash();
+  await shot(co, '20b-cohost-final.png');
+  await api('queue_add', { participantId: P.Riya.id }, C);
+  await api('next_speaker', {}, C);
+  await api('mark_skip', {}, C);
   await api('queue_add', { participantId: P.Neha.id }, C);
   await api('next_speaker', {}, C);
   await api('mark_done', {}, C);
@@ -152,6 +157,8 @@ async function main() {
   await api('advance', { force: true }, C);
   await clearFlash();
   await shot(present, '21-present-wrapup.png');
+  await asPhone('Riya');
+  await shot(phone, '22-phone-wrapup-passed.png');
 
   await browser.close();
   server.kill();

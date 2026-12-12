@@ -58,7 +58,7 @@
       h = `<div class="pr-top"><span class="emoji">👋</span><div><h1>${esc(S.title)}</h1><div class="instr">Welcome! Grab your phone or open a new tab.</div></div><div class="right">${connHtml}</div></div>
         <div class="pr-center"><div><div class="sub">Join the activities at</div><div class="joinurl">${esc(joinUrl)}</div><div class="sub">The link is in the Meet chat too 💬</div><div style="margin-top:1.2em"><span class="bigcount">${S.participantCount}</span><div class="sub">joined</div></div></div></div><div></div>`;
     } else if (act === 'wrapup') {
-      h = `<div></div><div class="pr-center"><div><div style="font-size:5em">🎉</div><h2>That’s a wrap!</h2><div class="sub">Thank you for speaking up today.</div>${winnersHtml()}</div></div><div class="pr-bottom">${connHtml}</div>`;
+      h = `<div class="pr-top"><span class="emoji">🎉</span><div><h1>That’s a wrap!</h1><div class="instr">${esc(S.title)}</div></div><div class="right">${connHtml}</div></div>${wrapHtml()}<div></div>`;
     } else {
       const cur = S.current;
       const topic = cur && cur.topic ? cur.topic : (act === 'challenge' && a.prompt ? { text: a.prompt, category: a.topicCategory } : null);
@@ -105,6 +105,15 @@
     SS.patch(frame, h);
     if (flashEl && !frame.contains(flashEl)) frame.appendChild(flashEl);
     tick();
+  }
+
+  // Wrap-up: winners on the left; everyone who spoke, and those who passed, on the right.
+  function wrapHtml() {
+    const w = S.wrap || { spoke: [], passed: [] };
+    const chips = (ns, cls) => `<div class="pr-chips wrap-chips ${ns.length > 24 ? 'dense' : ''}">${ns.map((n) => `<span class="${cls}">${esc(n)}</span>`).join('')}</div>`;
+    return `<div class="pr-main pr-wrap"><div class="pr-left">${S.winners && S.winners.length ? `<div class="pr-panel"><h3>🏆 Winners</h3>${winnersHtml()}</div>` : ''}</div>
+      <div class="pr-right"><div class="pr-panel"><h3>🎙️ Thank you for speaking up today!</h3>${w.spoke.length ? chips(w.spoke, 'done') : '<div style="opacity:0.6">—</div>'}</div>
+      ${w.passed.length ? `<div class="pr-panel pr-passed"><h3>💛 Passed this time?</h3><div class="pp-msg">No worries, there’s always a next time!</div>${chips(w.passed, '')}</div>` : ''}</div></div>`;
   }
 
   // Wrap-up: every activity's presented winners.

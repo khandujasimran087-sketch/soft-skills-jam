@@ -259,6 +259,18 @@ function presentedWinners(ctx) {
     .map((r) => ({ activity: r.activity, title: title(r.activity), emoji: (ACTIVITY_META[r.activity] || {}).emoji, names: parseJson(r.entries, []).map((e) => e.name) }));
 }
 
+// Spoke = at least one Done turn. Passed = had a turn, skipped it, never spoke.
+// "Listening today" stays private, so those people are never named here.
+function wrapLists(ctx) {
+  const spoke = [];
+  const passed = [];
+  for (const p of ctx.ps) {
+    if (spokenActs(ctx, p.id).length) spoke.push(p.name);
+    else if (!p.listening && ctx.turns.some((t) => t.participant_id === p.id && t.status === 'skipped')) passed.push(p.name);
+  }
+  return { spoke, passed };
+}
+
 // Per-person status in the current activity.
 function actStatus(ctx, pid, act) {
   if (!SPEAKING_ACTS.includes(act)) return null;
@@ -361,6 +373,8 @@ function publicView(ctx) {
     story: act === 'story' ? storyStage(ctx) : null,
     winnersStep: winnersStepView(ctx, false),
     winners: presentedWinners(ctx),
+    // End of the session: everyone who spoke, and a kind word for those who passed.
+    wrap: act === 'wrapup' || s.status !== 'live' ? wrapLists(ctx) : null,
     participantCount: ctx.ps.length,
   };
 }

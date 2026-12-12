@@ -163,7 +163,7 @@
     } else if (act === 'lobby') {
       h += '<div class="card center"><div style="font-size:2.5rem">⏳</div><div class="big" style="font-family:var(--display);font-size:1.3rem">You’re in! We’ll start soon.</div><p class="muted">Keep this page open. It updates by itself.</p></div>';
     } else if (act === 'wrapup') {
-      h += `<div class="card center"><div style="font-size:2.5rem">🎉</div><div class="big" style="font-family:var(--display);font-size:1.3rem">That’s a wrap!</div><p class="muted">${me.spoke.length ? 'You spoke today. Well done!' : 'Thanks for being part of it.'}</p></div>`;
+      h += `<div class="card center"><div style="font-size:2.5rem">🎉</div><div class="big" style="font-family:var(--display);font-size:1.3rem">That’s a wrap!</div><p class="muted">${me.spoke.length ? 'Thank you for speaking up today. Well done! 🎙️' : S.wrap && S.wrap.passed.includes(me.name) ? 'You passed this time, and that’s okay. 💛 There’s always a next time!' : 'Thanks for being part of it.'}</p></div>`;
     }
 
     // Volunteering

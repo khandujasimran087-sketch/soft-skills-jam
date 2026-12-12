@@ -32,7 +32,7 @@ const ACTIVITY_META = {
   wrapup: {
     title: 'That’s a wrap!',
     emoji: '🎉',
-    instructions: 'Thank you for speaking up today.',
+    instructions: 'Thanks for being part of today.',
   },
 };
 

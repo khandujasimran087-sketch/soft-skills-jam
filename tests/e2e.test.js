@@ -339,7 +339,8 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
       await present.waitForSelector('.pr-top h1:has-text("Final Round")');
       const s = await hostState();
       assert.deepEqual(s.eligible.map((x) => x.name).sort(), ['Fatima']);
-      await host.click('.coach button:has-text("Queue everyone (random order)")');
+      await host.waitForSelector('.coach:has-text("1 person hasn’t spoken yet: Fatima")');
+      await host.click('.coach button:has-text("Put all 1 in the queue")');
       await present.waitForSelector('.pr-queue li:has-text("Fatima")');
       await host.waitForSelector('text=Everyone who hadn’t spoken has been offered a turn.');
       await shot(present, '16-present-final');
